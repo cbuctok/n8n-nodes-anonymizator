@@ -607,7 +607,7 @@ organisation's Anonymizator administrator and sends the encrypted text to the ga
 
 ## Version history
 
-- **Unreleased:** **breaking**: the API key credential is gone; **Protect** and
+- **0.6.0** (2026-12-11): **breaking**: the API key credential is gone; **Protect** and
   **Detect** sign in only as your organisation's service identity, with the new **Anonymizator
   OAuth2 API** credential (Client ID and Client Secret, OAuth2 client credentials; n8n fetches and
   renews the tokens). Existing workflows need the new credential on their Protect and Detect nodes;
