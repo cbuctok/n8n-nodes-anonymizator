@@ -16,7 +16,7 @@ masking, the optional extra rules for numbers, amounts and company names, and Re
 contacts the gateway and needs no credential. [What leaves n8n](#what-leaves-n8n) lists
 exactly what is sent.
 
-The node name is **Anonymizator**; the credential is **Anonymizator API**.
+The node name is **Anonymizator**; the credential is **Anonymizator OAuth2 API**.
 
 [n8n](https://n8n.io/) is a [fair-code licensed](https://docs.n8n.io/n8n-community-license)
 workflow automation platform.
@@ -55,8 +55,8 @@ straight from the nodes panel, including on n8n Cloud; until then, install it as
 
 ### Protect
 
-Detects personal data in a text and replaces it with placeholders. Needs the **Anonymizator API**
-credential.
+Detects personal data in a text and replaces it with placeholders. Needs the **Anonymizator OAuth2
+API** credential.
 
 | Parameter | Notes |
 | --- | --- |
@@ -121,8 +121,8 @@ reveal and can still be continued.
 
 Runs the same detection as Protect but changes nothing: it reports what personal data the text
 contains. Use it to route items, for example with an IF node on `hasPersonalData` before an LLM
-call. Needs the **Anonymizator API** credential, and sends the text to the gateway exactly as Protect
-does.
+call. Needs the **Anonymizator OAuth2 API** credential, and sends the text to the gateway exactly as
+Protect does.
 
 | Parameter | Notes |
 | --- | --- |
@@ -195,25 +195,40 @@ answer.
 
 ## Credentials
 
-You need an Anonymizator API key. API keys are created and managed in the Prosecco 37 Anonymizator
-user portal. Paste the key into the credential's **API Key** field.
-<!-- TODO(api-key-portal): add the user portal URL (where to get a key) once it is public. -->
+The node signs in as your organisation's Anonymizator **service identity**, with the OAuth2 client
+credentials grant: you enter a **Client ID** and a **Client Secret** in an **Anonymizator OAuth2
+API** credential, and n8n fetches the access tokens (valid for 12 hours) from
+`https://auth.prosecco37.com` itself and sends them to the gateway. There is no browser sign-in and
+nothing to renew by hand. Your organisation's Anonymizator administrator creates the Client ID and
+Client Secret at <https://billing.prosecco37.com>, under **Service identities**; ask them for a
+pair for n8n. The Client Secret is shown once, when the service identity is created.
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| API Key | Yes | Stored as a password field and sent as a bearer token. Only Protect and Detect use it. |
+| Client ID | Yes | The Client ID exactly as issued. |
+| Client Secret | Yes | Stored as a password field. n8n sends the Client ID and Client Secret only to the token endpoint, never to the gateway. Only Protect and Detect use the credential. |
 | Show Experimental Options | No | Off by default. Shows the **Encryption** setting below. Turning it off sets Encryption back to Automatic. |
 | Encryption | No | **Automatic** (default) or **Always Post-Quantum (Experimental)**. See [Encryption](#encryption-automatic-and-always-post-quantum). |
 
-There is no base URL field: the node always talks to `https://anon.prosecco37.com`, because it only
-trusts encryption keys signed through a chain from the Anonymizator root keys built into the node.
+The token endpoint, the grant type and the scope (which names the Anonymizator project as the
+token's audience; the gateway refuses tokens without it) are fixed and not shown. There is no base
+URL field: the node always talks to `https://anon.prosecco37.com`, because it only trusts encryption
+keys signed through a chain from the Anonymizator root keys built into the node.
 
-The credential test calls `GET https://anon.prosecco37.com/v1/keyconfig`, so a problem shows up when
-you save the credential rather than on the first run:
+The credential test fetches a token and calls `GET https://anon.prosecco37.com/v1/keyconfig` with
+it, so a problem shows up when you save the credential rather than on the first run:
 
-- **API key rejected**: the key is wrong, expired or revoked.
-- **The key is valid but has no access to Anonymizator (missing role)**: check in the user portal
-  that the key belongs to an account with Anonymizator access.
+- the token request fails, with the sign-in service's answer: the Client ID or Client Secret is
+  wrong, or the service identity was removed;
+- **The gateway refused the access token issued for this Client ID**: ask your organisation's
+  Anonymizator administrator to check the Client ID;
+- **The Client ID is valid but has no access to Anonymizator (missing role)**: ask your
+  administrator to give it the Anonymizator user role.
+
+When the gateway refuses a token (for example after it expired), n8n fetches a new one and sends the
+request once more. When your administrator removes the service identity, the gateway stops
+accepting its tokens within about a minute; Protect and Detect then stop with "The Client ID or
+Client Secret was rejected".
 
 The credential test checks standard encryption only. It cannot run the node's code, so it neither
 tries post-quantum encryption nor tells you which encryption Protect and Detect will use; the
@@ -483,18 +498,23 @@ ID files hold the real values. Keep them as private as the data itself.
 
 ## What leaves n8n
 
-Only **Protect** and **Detect** make network requests, and only to `https://anon.prosecco37.com`,
-through n8n's own HTTP helper (so n8n's proxy settings apply). There is no telemetry, analytics or
-any other endpoint.
+Only **Protect** and **Detect** make network requests: to `https://anon.prosecco37.com`, through
+n8n's own HTTP helper (so n8n's proxy settings apply), and, for the access token, n8n itself to
+`https://auth.prosecco37.com`. There is no telemetry, analytics or any other endpoint.
 
 | Sent to the gateway | When | Notes |
 | --- | --- | --- |
-| `GET /v1/keyconfig` with your API key as `Authorization: Bearer ...` | When you test or save the credential; otherwise at most once every 10 minutes per n8n process (sooner when the cached copy no longer checks out), plus once more when the gateway rotates its key, one retry after a server error, and one more two seconds later when the gateway is part-way through renewing its signing key (a failed answer is never cached, so it is fetched again for the next item) | No body. The answer is the gateway's signed key configuration (a standard and, when the gateway offers it, a post-quantum key), checked through a signed chain from the root keys built into the node before anything else is sent. One answer serves both encryptions. |
-| `GET /v1/capabilities` with your API key as `Authorization: Bearer ...` | When Protect or Detect runs with non-blank text, and when the editor loads the **Entity Type Names or IDs** list once a credential is selected (without one the built-in list is shown and nothing is sent); at most once every 5 minutes per n8n process, and after a failed attempt not again for 5 minutes (a rejected API key or a missing credential does not count as an attempt, so it does not hold back other credentials) | No body. The answer is the gateway's signed list of supported entity types, their names and groups, the text limit and the review-only types, checked through the same chain. It can only add types to the node's built-in list; if it cannot be loaded or checked, the built-in list and limit are used and nothing else changes. |
-| `POST /v1/analyze` with your API key as `Authorization: Bearer ...` | Once per item with non-blank text, or once per part for a text longer than the gateway's per-request limit (parts are sent one after another, each encrypted separately; see [Long texts](#long-texts-how-the-node-splits-them)), and once more for a part the gateway rate-limited, after the wait it asks for; a second time, freshly encrypted, after a key rotation or a server error (one second later; an encrypted answer is retried only when it says the gateway was busy or failed internally); once more without the type list when the gateway refuses the selected types | The body is HPKE-encrypted (RFC 9180) to the verified key: post-quantum (protocol version 3) or standard (version 2), as the [Encryption](#encryption-automatic-and-always-post-quantum) setting decides before the text is sent. |
+| `POST https://auth.prosecco37.com/oauth/v2/token` (sent by n8n, to the sign-in service, not the gateway) | When the credential has no token yet (its first use or test), and after the gateway refuses a token (an expired one, after 12 hours) | The Client ID and Client Secret as HTTP Basic authentication, the grant type and the fixed scope. The answer is an access token; there is no refresh token. |
+| `GET /v1/keyconfig` with the access token as `Authorization: Bearer ...` | When you test or save the credential; otherwise at most once every 10 minutes per n8n process (sooner when the cached copy no longer checks out), plus once more when the gateway rotates its key, one retry after a server error, and one more two seconds later when the gateway is part-way through renewing its signing key (a failed answer is never cached, so it is fetched again for the next item) | No body. The answer is the gateway's signed key configuration (a standard and, when the gateway offers it, a post-quantum key), checked through a signed chain from the root keys built into the node before anything else is sent. One answer serves both encryptions. |
+| `GET /v1/capabilities` with the access token as `Authorization: Bearer ...` | When Protect or Detect runs with non-blank text, and when the editor loads the **Entity Type Names or IDs** list once a credential is selected (without one the built-in list is shown and nothing is sent); at most once every 5 minutes per n8n process, and after a failed attempt not again for 5 minutes (a refused token, a rejected Client ID or Client Secret, or a missing credential does not count as an attempt, so it does not hold back other credentials) | No body. The answer is the gateway's signed list of supported entity types, their names and groups, the text limit and the review-only types, checked through the same chain. It can only add types to the node's built-in list; if it cannot be loaded or checked, the built-in list and limit are used and nothing else changes. |
+| `POST /v1/analyze` with the access token as `Authorization: Bearer ...` | Once per item with non-blank text, or once per part for a text longer than the gateway's per-request limit (parts are sent one after another, each encrypted separately; see [Long texts](#long-texts-how-the-node-splits-them)), and once more for a part the gateway rate-limited, after the wait it asks for; a second time, freshly encrypted, after a key rotation or a server error (one second later; an encrypted answer is retried only when it says the gateway was busy or failed internally); once more without the type list when the gateway refuses the selected types | The body is HPKE-encrypted (RFC 9180) to the verified key: post-quantum (protocol version 3) or standard (version 2), as the [Encryption](#encryption-automatic-and-always-post-quantum) setting decides before the text is sent. |
 | Inside the encrypted body | | The **Text** parameter exactly as given (or, for a long text, one part of it); with Selected Types (unless every built-in type is selected), exactly the selected entity types; with **Include Possible IDs**, and only when the gateway's capabilities list review-only types, the flag `"possible": true`. Padded with spaces to a fixed size bucket, so the body length does not track the text length. |
 | In the clear, in the request frame | | A version byte (2 or 3), the gateway key id, the current time in seconds (the gateway refuses stale requests) and a one-time public key (32 bytes; with post-quantum encryption the 1,120-byte X-Wing key encapsulation instead, and up to one more resend, post-quantum again, after the gateway answers that it does not accept protocol version 3). |
 | In the clear, as HTTP headers | | `Content-Type`, `Accept`, `Authorization`, and the standard headers n8n's HTTP helper adds. |
+
+A gateway request answered with 401 (a refused or expired token) is sent once more by n8n, with a
+new token and the same body; the gateway never received the first copy, because the proxy in front
+of it refused it.
 
 Never sent anywhere:
 
@@ -518,7 +538,7 @@ server; what it can guarantee is the list above.
   gateway's current key (post-quantum where n8n's Node.js and the gateway both support it; see
   [Encryption](#encryption-automatic-and-always-post-quantum)); see [What leaves n8n](#what-leaves-n8n) for the details. Network
   intermediaries, including the CDN in front of the gateway, see ciphertext; they still see the
-  API key, the timing and the approximate size of each request and answer (bodies are padded to
+  access token, the timing and the approximate size of each request and answer (bodies are padded to
   coarse size classes). Before sending, the node checks the gateway's key through a signed chain
   from the Anonymizator root keys built into the node (a primary and a backup); if the check fails,
   nothing is sent and the item stops with an explanation (this can mean a TLS-inspecting proxy is
@@ -559,14 +579,14 @@ list the matched originals in its `checks` output). Anonymizator is for a differ
 
 Guardrails' Sanitize Text needs no account and sends nothing anywhere; its LLM-based checks
 (jailbreak, NSFW, topical alignment and custom checks) are in Check Text for Violations and send the
-text to whichever chat model you connect. Anonymizator needs an API key and sends the encrypted text
-to the gateway for detection. Neither makes text anonymous on its own.
+text to whichever chat model you connect. Anonymizator needs a Client ID and Client Secret from your
+organisation's Anonymizator administrator and sends the encrypted text to the gateway for detection. Neither makes text anonymous on its own.
 
 ## Resources
 
 - [n8n community nodes documentation](https://docs.n8n.io/integrations/community-nodes)
-- Anonymizator gateway: `https://anon.prosecco37.com` (sign-in required; API keys come from the
-  Anonymizator user portal, see [Credentials](#credentials))
+- Anonymizator gateway: `https://anon.prosecco37.com` (sign-in required; see
+  [Credentials](#credentials))
 - [Example workflow: Protect, ask an LLM, Reveal](examples/protect-llm-reveal/README.md)
 - [RFC 9180: Hybrid Public Key Encryption](https://www.rfc-editor.org/rfc/rfc9180)
 - [Changelog](CHANGELOG.md)
@@ -576,7 +596,8 @@ to the gateway for detection. Neither makes text anonymous on its own.
 - Bugs and feature requests: [GitHub issues](https://github.com/cbuctok/n8n-nodes-anonymizator/issues).
 - Security issues: report them privately, as described in [SECURITY.md](SECURITY.md).
 - Questions about n8n itself: the [n8n community forum](https://community.n8n.io/).
-- API keys and the gateway: the Prosecco 37 Anonymizator user portal (see [Credentials](#credentials)).
+- Client ID, Client Secret and access: your organisation's Anonymizator administrator (see
+  [Credentials](#credentials)).
 
 ## Licence
 
@@ -586,6 +607,11 @@ to the gateway for detection. Neither makes text anonymous on its own.
 
 ## Version history
 
+- **Unreleased:** **breaking**: the API key credential is gone; **Protect** and
+  **Detect** sign in only as your organisation's service identity, with the new **Anonymizator
+  OAuth2 API** credential (Client ID and Client Secret, OAuth2 client credentials; n8n fetches and
+  renews the tokens). Existing workflows need the new credential on their Protect and Detect nodes;
+  see the [Changelog](CHANGELOG.md).
 - **0.5.0** (2026-11-05): (planned as 0.5.0) post-quantum encryption by default where possible: a new
   credential setting **Encryption**, **Automatic** by default (post-quantum with Node.js's built-in
   ML-KEM-768 when the gateway offers it, standard otherwise; never the bundled ML-KEM), and the

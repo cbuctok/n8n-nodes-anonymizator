@@ -53,7 +53,7 @@
 		"n8nNodesApiVersion": 1,
 		"strict": true,
 		"credentials": [
-			"dist/credentials/AnonymizatorApi.credentials.js"
+			"dist/credentials/AnonymizatorOAuth2Api.credentials.js"
 		],
 		"nodes": [
 			"dist/nodes/Anonymizator/Anonymizator.node.js"

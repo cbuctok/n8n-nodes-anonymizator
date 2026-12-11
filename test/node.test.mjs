@@ -87,7 +87,7 @@ function makeCtx({ items = [{}], params, continueOnFail = false, http, noGetNode
 
 /** A load-options context with a credential selected (the editor sends it with the request). */
 function withCredential(ctx) {
-	ctx.getCredentials = async () => ({ apiKey: 'test' });
+	ctx.getCredentials = async () => ({ clientId: 'test', clientSecret: 'test' });
 	return ctx;
 }
 
@@ -203,7 +203,7 @@ describe('node description', () => {
 	test('credential is required for Protect and Detect only', () => {
 		assert.deepEqual(description.credentials, [
 			{
-				name: 'anonymizatorApi',
+				name: 'anonymizatorOAuth2Api',
 				required: true,
 				displayOptions: { show: { operation: ['protect', 'detect'] } },
 			},
@@ -1010,7 +1010,7 @@ describe('Detect (fake analyze)', () => {
 		analyzeBehaviour.throw = new GatewayError('auth_required', 'rejected', 401);
 		const error = await runError({ params: detectParams() });
 		assert.ok(error instanceof NodeApiError);
-		assert.equal(error.message, 'The Anonymizator API key was rejected');
+		assert.equal(error.message, 'The Anonymizator gateway did not accept the access token');
 	});
 });
 
@@ -1265,7 +1265,13 @@ describe('gateway failures (fake analyze)', () => {
 	beforeEach(installFakeAnalyze);
 
 	const cases = [
-		['auth_required', 302, NodeApiError, /API key was rejected/],
+		['auth_required', 302, NodeApiError, /did not accept the access token/],
+		[
+			'credentials_rejected',
+			undefined,
+			NodeOperationError,
+			/Client ID or Client Secret was rejected/,
+		],
 		['no_access', 403, NodeApiError, /no access/],
 		['hpke_stale', 400, NodeApiError, /clock/],
 		['rate_limited', 429, NodeApiError, /Too many requests/],
@@ -1332,7 +1338,7 @@ describe('gateway failures (fake analyze)', () => {
 		});
 		assert.equal(out.length, 2);
 		assert.deepEqual(out[0], {
-			json: { error: 'The Anonymizator API key was rejected' },
+			json: { error: 'The Anonymizator gateway did not accept the access token' },
 			pairedItem: { item: 0 },
 		});
 		assert.match(out[1].json.protectedText, /^\[PERSON_[a-z0-9]{5}\]$/);
@@ -1600,7 +1606,7 @@ describe('full stack (real gateway.ts, fake HPKE recipient)', () => {
 		assert.equal(item.json.entityFilterIgnored, true);
 	});
 
-	test('302 from the BFF means the API key was rejected', async () => {
+	test('302 from the BFF means the access token was refused', async () => {
 		const fake = makeGateway({
 			root,
 			analyzeHandler: () => ({
@@ -1611,7 +1617,7 @@ describe('full stack (real gateway.ts, fake HPKE recipient)', () => {
 		});
 		const error = await runFullError({ params: protectParams(), http: fake.http });
 		assert.ok(error instanceof NodeApiError);
-		assert.match(error.message, /API key was rejected/);
+		assert.match(error.message, /did not accept the access token/);
 		assert.equal(error.httpCode, '302');
 	});
 
@@ -1635,11 +1641,14 @@ describe('full stack (real gateway.ts, fake HPKE recipient)', () => {
 		assert.equal(fake.requests.filter((r) => r.method === 'POST').length, 0);
 	});
 
-	test('continueOnFail with a rejected key yields an error item', async () => {
+	test('continueOnFail with a refused token (401 after the renewal) yields an error item', async () => {
 		const fake = makeGateway({ root, analyzeHandler: () => json(401, {}) });
 		const out = await runFull({ params: protectParams(), http: fake.http, continueOnFail: true });
 		assert.deepEqual(out, [
-			{ json: { error: 'The Anonymizator API key was rejected' }, pairedItem: { item: 0 } },
+			{
+				json: { error: 'The Anonymizator gateway did not accept the access token' },
+				pairedItem: { item: 0 },
+			},
 		]);
 	});
 

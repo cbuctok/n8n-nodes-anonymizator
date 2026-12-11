@@ -38,7 +38,7 @@ export class Anonymizator implements INodeType {
 		outputs: [NodeConnectionTypes.Main],
 		credentials: [
 			{
-				name: 'anonymizatorApi',
+				name: 'anonymizatorOAuth2Api',
 				required: true,
 				displayOptions: { show: { operation: ['protect', 'detect'] } },
 			},

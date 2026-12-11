@@ -17,8 +17,8 @@ All node tooling goes through `@n8n/node-cli` (`n8n-node`), exposed as npm scrip
 | `npm run check:fields` | `fixedCollection` consistency check (the node has none today; kept as a guard). |
 | `npm run scan` | n8n's verification scanner on the source and on the packed tarball. **The real gate.** Needs `dist/`. |
 | `npm run sbom` | `scripts/sbom.sh`: trivy SBOMs (SPDX + CycloneDX) of `package-lock.json` into the gitignored `sbom/`. Dev toolchain only; the published package has no runtime dependencies. Needs trivy. |
-| `npm run smoke` | Drives the built node against the live production gateway, without n8n. Needs the API key. |
-| `npm run e2e` | Drives the built node through a real n8n in Docker. Needs the API key and `n8n:up`. |
+| `npm run smoke` | Drives the built node against the live production gateway, without n8n. Needs the service identity (`ANON_CLIENT_ID`, `ANON_CLIENT_SECRET`). |
+| `npm run e2e` | Drives the built node through a real n8n in Docker. Needs the service identity and `n8n:up`. |
 | `npm run n8n:up` / `n8n:logs` / `n8n:down` | Start (and wait for healthy), follow and stop the Docker n8n. |
 | `npm run n8n:reset` | Wipes the n8n volume and starts clean. |
 | `npm run release` | `scripts/release.mjs`: checks, version bump, changelog stub, commit, tag, push. Does not publish. Non-interactive: `npm run release -- --bump minor --notes-ready` (same checks and refusals; the notes must already be under `## Unreleased`). |
@@ -66,7 +66,7 @@ section (undo with `git checkout -- package.json package-lock.json CHANGELOG.md 
 tag go up in one `git push --atomic`, so either both land or neither does. Changelog bullets are past tense,
 written for users, with operation names in bold. Run `npm run smoke` and `npm run e2e` yourself
 before releasing anything that touches the gateway or the parameters; the script cannot (they need
-the key and Docker).
+the service identity and Docker).
 
 **`n8n-node release` is not used, anywhere.** Locally it passes `-n` to `release-it`, which no
 `release-it` major has accepted, so it fails before the first prompt; `@n8n/node-cli` does not even
@@ -92,7 +92,7 @@ verification, never `0.1.0`.
 
 CI (`ci.yml`) runs on pull requests and on pushes to `master`: `npm ci`, lint, `npm test`,
 `check:fields`, `npm run scan`. The scan step installs the scanner from the npm registry, which the
-GitHub runner can reach. Smoke and e2e need the real API key and are never run in CI. The
+GitHub runner can reach. Smoke and e2e need the real Client Secret and are never run in CI. The
 pull-request trigger is a GitHub Actions fact only: agents never open PRs; work lands by a local
 `--no-ff` merge into `dev`, then `master` is fast-forwarded from `dev`.
 

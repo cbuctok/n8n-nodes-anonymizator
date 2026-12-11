@@ -29,9 +29,10 @@ invented.
 
 1. Install `n8n-nodes-anonymizator` from **Settings → Community Nodes**.
 2. Import `workflow.json` (**Workflows → Import from File**).
-3. Open *Protect* and create an **Anonymizator API** credential with your API key. The credential
-   test checks the key when you save it.
-   <!-- TODO(api-key-portal): link the page where users get an Anonymizator API key. -->
+3. Open *Protect* and create an **Anonymizator OAuth2 API** credential with the Client ID and
+   Client Secret your organisation's Anonymizator administrator issued. The credential test checks
+   them when you save it.
+   Administrators create the pair at <https://billing.prosecco37.com>, under **Service identities**.
 4. Open *OpenAI Chat Model* and select or create an OpenAI credential, or replace the node with
    another chat model.
 5. Click **Execute workflow** and open *Reveal* to see the reply with the real values.

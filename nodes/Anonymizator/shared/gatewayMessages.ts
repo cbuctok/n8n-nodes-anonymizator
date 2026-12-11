@@ -45,13 +45,14 @@ const TOO_LONG: GatewayMessage = {
 		"The node splits long texts into parts below the Anonymizator gateway's per-request limit, so this should not happen. Try again; if it keeps happening, update the n8n-nodes-anonymizator package to the latest version.",
 };
 const AUTH: GatewayMessage = {
-	message: 'The Anonymizator API key was rejected',
+	message: 'The Anonymizator gateway did not accept the access token',
 	description:
-		'Check the API key in the Anonymizator API credential: it may be mistyped, expired or revoked.',
+		"n8n signed in with the Client ID and Client Secret in the Anonymizator OAuth2 API credential, but the gateway refused the token. Ask your organisation's Anonymizator administrator to check that the Client ID still exists and belongs to your organisation.",
 };
 const NO_ACCESS: GatewayMessage = {
-	message: 'This API key has no access to Anonymizator',
-	description: "Ask your organisation admin to give the key's account the Anonymizator user role.",
+	message: 'This Client ID has no access to Anonymizator',
+	description:
+		"Ask your organisation's Anonymizator administrator to give the Client ID the Anonymizator user role.",
 };
 const UNVERIFIED_KEY: GatewayMessage = {
 	message: "Could not verify the gateway's encryption key, so nothing was sent",
@@ -69,10 +70,16 @@ export const GATEWAY_MESSAGES: Record<
 	no_access: NO_ACCESS,
 	missing_role: NO_ACCESS,
 
+	credentials_rejected: {
+		message: 'The Client ID or Client Secret was rejected',
+		description:
+			"The Anonymizator sign-in refused the Client ID or Client Secret in the Anonymizator OAuth2 API credential, so nothing was sent. Check both values, or re-create the credential with a new Client Secret from your organisation's Anonymizator administrator.",
+	},
+
 	offline: {
 		message: 'Could not reach the Anonymizator gateway',
 		description:
-			'Check that the n8n host can reach https://anon.prosecco37.com (network, DNS, proxy or firewall).',
+			'Check that the n8n host can reach https://anon.prosecco37.com and https://auth.prosecco37.com (network, DNS, proxy or firewall).',
 	},
 	timeout: {
 		message: 'The Anonymizator gateway did not answer in time',
@@ -113,7 +120,7 @@ export const GATEWAY_MESSAGES: Record<
 		message:
 			"Post-quantum encryption is on, but the Anonymizator gateway doesn't offer it, so nothing was sent",
 		description:
-			'The text was not sent with standard encryption instead. Set Encryption to Automatic in the Anonymizator API credential to use post-quantum encryption only where it is available, or try again later. The credential test checks standard encryption only.',
+			'The text was not sent with standard encryption instead. Set Encryption to Automatic in the Anonymizator OAuth2 API credential to use post-quantum encryption only where it is available, or try again later. The credential test checks standard encryption only.',
 	},
 	hpke_pq_withdrawn: {
 		message:

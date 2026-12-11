@@ -16,6 +16,7 @@ import {
 	makeFakeGateway,
 	makeTrustChain,
 	octet,
+	tokenRefused,
 	x25519Public,
 } from './helpers/pgw.mjs';
 
@@ -979,7 +980,9 @@ describe('analyze: credential and transport', () => {
 			const { gw, options } = setup({ analyze: response });
 			const error = await rejects(G.analyze(gw.ctx, 'x', undefined, options), code);
 			assert.equal(error.httpCode, status);
-			assert.equal(gw.posts().length, 1);
+			// A 401 is sent once more by n8n after a new token, never again by the node.
+			assert.equal(gw.posts().length, status === 401 ? 2 : 1);
+			assert.equal(gw.renewals, status === 401 ? 1 : 0);
 		});
 
 		it(`${name} on keyconfig -> ${code}, nothing sealed`, async () => {
@@ -988,6 +991,110 @@ describe('analyze: credential and transport', () => {
 			assert.equal(gw.posts().length, 0);
 		});
 	}
+
+	it('401 then success after the token renewal: transparent, one resend by n8n', async () => {
+		const spans = [{ entity_type: 'PERSON', start: 11, end: 22, score: 0.85 }];
+		const { gw, options } = setup({
+			analyze: (opened, request, attempt) =>
+				attempt === 1
+					? json(401, { error: 'unauthenticated' })
+					: octet(200, opened.seal({ entities: spans })),
+		});
+		const result = await G.analyze(gw.ctx, 'my name is Janez Novak', undefined, options);
+		assert.deepEqual(
+			result.spans.map((s) => [s.entity_type, s.start, s.end]),
+			[['PERSON', 11, 22]],
+		);
+		assert.equal(gw.renewals, 1);
+		assert.equal(gw.posts().length, 2);
+		assert.ok(gw.posts()[1].body === gw.posts()[0].body, 'n8n resends the same Buffer');
+	});
+
+	it('401 on keyconfig, then success after the token renewal: transparent', async () => {
+		let calls = 0;
+		const { gw, options } = setup({
+			keyconfig: (request, state) =>
+				(calls += 1) === 1 ? json(401, { error: 'unauthenticated' }) : json(200, state.config),
+		});
+		await G.analyze(gw.ctx, 'x', undefined, options);
+		assert.equal(gw.renewals, 1);
+		assert.equal(gw.gets('/v1/keyconfig').length, 2);
+		assert.equal(gw.posts().length, 1);
+	});
+
+	for (const oauthCode of ['invalid_request', 'invalid_client']) {
+		for (const where of ['keyconfig', 'analyze']) {
+			it(`token renewal refused (EAUTH, ${oauthCode}) after a 401 on ${where} -> credentials_rejected`, async () => {
+				const { gw, options } = setup({
+					[where]: () => json(401, { error: 'unauthenticated' }),
+					renewToken: (state) => {
+						throw tokenRefused(state.ctx.getNode(), oauthCode, 'renewal');
+					},
+				});
+				const error = await rejects(
+					G.analyze(gw.ctx, 'x', undefined, options),
+					'credentials_rejected',
+				);
+				assert.equal(error.httpCode, undefined);
+				assert.equal(gw.renewals, 1);
+				assert.equal(gw.posts().length, where === 'analyze' ? 1 : 0);
+			});
+		}
+
+		it(`first token request refused (${oauthCode}) -> credentials_rejected, nothing sent`, async () => {
+			const { gw, options } = setup({
+				keyconfig: (request, state) => {
+					throw tokenRefused(state.ctx.getNode(), oauthCode, 'first');
+				},
+			});
+			await rejects(G.analyze(gw.ctx, 'x', undefined, options), 'credentials_rejected');
+			assert.equal(gw.posts().length, 0);
+		});
+	}
+
+	it('a refused token request is recognised by EAUTH or by the message, not the OAuth2 code', async () => {
+		const deepEauth = new NodeApiError(
+			NODE,
+			new Error('Token request did not succeed', {
+				cause: new Error('wrapped', {
+					cause: Object.assign(new Error('unrecognised'), { code: 'EAUTH' }),
+				}),
+			}),
+		);
+		const messageOnly = new NodeApiError(
+			NODE,
+			new Error('Failed to acquire OAuth2 access token: unrecognised answer'),
+		);
+		for (const thrown of [deepEauth, messageOnly]) {
+			G.clearGatewayCaches();
+			const ctx = {
+				helpers: {
+					async httpRequestWithAuthentication() {
+						throw thrown;
+					},
+				},
+			};
+			await rejects(
+				G.analyze(ctx, 'x', undefined, { trustRootsB64url: ['x'], nowSeconds: NOW }),
+				'credentials_rejected',
+			);
+		}
+	});
+
+	it('a token renewal that cannot reach the identity provider is offline, not rejected', async () => {
+		const { gw, options } = setup({
+			analyze: () => json(401, { error: 'unauthenticated' }),
+			renewToken: (state) => {
+				throw new NodeApiError(
+					state.ctx.getNode(),
+					Object.assign(new Error('getaddrinfo ENOTFOUND auth.prosecco37.com'), {
+						code: 'ENOTFOUND',
+					}),
+				);
+			},
+		});
+		await rejects(G.analyze(gw.ctx, 'x', undefined, options), 'offline');
+	});
 
 	it('no response: offline or timeout; n8n errors pass through unchanged', async () => {
 		const cases = [

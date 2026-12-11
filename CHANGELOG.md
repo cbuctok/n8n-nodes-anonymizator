@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+
+- **Breaking:** removed the **Anonymizator API** credential (a pasted API key). **Protect** and
+  **Detect** now sign in only as your organisation's Anonymizator service identity, with the new
+  **Anonymizator OAuth2 API** credential: OAuth2 client credentials with a Client ID and a Client
+  Secret, for which n8n fetches the access tokens (valid for 12 hours) from
+  `https://auth.prosecco37.com` and fetches a new one when the gateway refuses the old one. The
+  token endpoint and scope are fixed and hidden. Existing **Anonymizator API** credentials stop
+  working after the update. To move:
+  1. Ask your organisation's Anonymizator administrator for a Client ID and Client Secret for n8n
+     (they create the pair at <https://billing.prosecco37.com>, under **Service identities**).
+  2. Create an **Anonymizator OAuth2 API** credential with them and save it; the credential test
+     fetches a token and checks it against the gateway.
+  3. Select it in every Anonymizator node that runs **Protect** or **Detect**. If you had changed
+     **Encryption**, set it again in the new credential (**Show Experimental Options**).
+  4. Delete the old **Anonymizator API** credential; it holds the API key. **Reveal** needs no
+     credential and is unaffected.
+
+### Added
+
+- Added the message "The Client ID or Client Secret was rejected" (`credentials_rejected`) for a
+  Client ID or Client Secret that the sign-in service refuses. Nothing is sent to the gateway then.
+
+### Changed
+
+- A token the gateway refuses is replaced by n8n, which sends the request once more with a new
+  token; the node adds no retries of its own. A refusal that remains after that reads "The
+  Anonymizator gateway did not accept the access token" (`auth_required`, formerly "The Anonymizator
+  API key was rejected"), and a missing role "This Client ID has no access to Anonymizator"
+  (`no_access`).
+- "Could not reach the Anonymizator gateway" now names `https://auth.prosecco37.com` as well, since
+  n8n fetches the access token there.
+
 ## 0.5.0 - 2026-11-05
 
 ### Changed

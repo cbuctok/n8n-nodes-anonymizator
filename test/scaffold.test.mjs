@@ -31,7 +31,7 @@ test('node description: names, credential gated on Protect, tool usage', () => {
 	assert.equal(d.usableAsTool, true);
 	assert.deepEqual(d.credentials, [
 		{
-			name: 'anonymizatorApi',
+			name: 'anonymizatorOAuth2Api',
 			required: true,
 			displayOptions: { show: { operation: ['protect', 'detect'] } },
 		},
@@ -44,11 +44,29 @@ test('node description: names, credential gated on Protect, tool usage', () => {
 	);
 });
 
-test('credential: bearer auth and redirect-safe test', () => {
-	const { AnonymizatorApi } = require('../dist/credentials/AnonymizatorApi.credentials.js');
-	const c = new AnonymizatorApi();
-	assert.equal(c.name, 'anonymizatorApi');
-	assert.equal(c.displayName, 'Anonymizator API');
+test('credential: OAuth2 client credentials, fixed except Client ID and Secret, redirect-safe test', () => {
+	const {
+		AnonymizatorOAuth2Api,
+	} = require('../dist/credentials/AnonymizatorOAuth2Api.credentials.js');
+	const c = new AnonymizatorOAuth2Api();
+	assert.equal(c.name, 'anonymizatorOAuth2Api');
+	assert.equal(c.displayName, 'Anonymizator OAuth2 API');
+	assert.deepEqual(c.extends, ['oAuth2Api']);
+	// Client ID and Client Secret come from oAuth2Api untouched; everything else of it is fixed.
+	const fixed = Object.fromEntries(
+		c.properties.filter((p) => p.type === 'hidden').map((p) => [p.name, p.default]),
+	);
+	assert.deepEqual(fixed, {
+		grantType: 'clientCredentials',
+		accessTokenUrl: 'https://auth.prosecco37.com/oauth/v2/token',
+		// Without the project audience the gateway refuses the token (401).
+		scope: 'openid urn:zitadel:iam:org:project:id:385228420042195233:aud',
+		authentication: 'header',
+	});
+	assert.deepEqual(
+		c.properties.filter((p) => p.type !== 'hidden').map((p) => p.name),
+		['showExperimental', 'postQuantum'],
+	);
 	assert.equal(c.test.request.baseURL, 'https://anon.prosecco37.com');
 	assert.equal(c.test.request.url, '/v1/keyconfig');
 	assert.equal(c.test.request.disableFollowRedirect, true);

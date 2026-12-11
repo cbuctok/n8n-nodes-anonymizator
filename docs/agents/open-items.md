@@ -2,12 +2,15 @@
 
 _Moved out of `AGENTS.md` (2026-11-05). Section names quoted in the text may now live in a sibling file under `docs/agents/`; `AGENTS.md` has the index._
 
-- **API key portal URL.** Keys are created and managed in the Prosecco 37 Anonymizator user portal
-  (decided 2026-10-05), which has no public URL yet. The links belong where the
-  `TODO(api-key-portal)` markers are: the README's Credentials section, the credential's
-  `properties` (description or `hint`), the example's README and the submission note.
-- **Reviewer key** for the verification video and review: `TODO(reviewer-key)` in
+- **Credentials page.** Since 0.6.0 organisation administrators create the Client ID and Client
+  Secret at <https://billing.prosecco37.com>, under **Service identities**; the README's Credentials
+  section names it. The credential itself shows no notice for it yet.
+- **Reviewer service identity** for the verification video and review: `TODO(reviewer-key)` in
   `docs/verification-submission.md`.
+- **Service identity in the editor.** `smoke` and `e2e` pass with a real service identity
+  (2026-12-11; e2e covers the credential test). Still to do by hand: open the credential in the
+  editor once (only Client ID, Client Secret and the experimental gate visible) and replace the
+  Client ID and Client Secret with another identity's once to see that n8n fetches a new token.
 - **Submit 0.2.0 or later**, once it is staged by CI with provenance and approved. Never 0.1.0 (no
   provenance), and not 0.1.1 either: 0.1.x speak only the gateway's protocol v1, which the gateway
   stops accepting before 2027-02-16 (`docs/HPKE.md` in the gateway repository).

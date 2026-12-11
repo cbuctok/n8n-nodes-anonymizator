@@ -14,7 +14,8 @@
  *   docker compose logs n8n | grep 'Running node'
  *
  * Environment:
- *   ANON_API_KEY      the gateway key; falls back to ANON_API_KEY=... in .env.dev. Never printed.
+ *   ANON_CLIENT_ID, ANON_CLIENT_SECRET   the service identity's Client ID and Client Secret; fall
+ *                     back to NAME=... in .env.dev. The secret and access tokens are never printed.
  *   N8N_BASE_URL      default http://localhost:5678
  *   N8N_EMAIL / N8N_PASSWORD   owner account, created on a fresh instance
  *   KEEP_WORKFLOW=1   keep the imported workflow (and its execution) for inspection in the editor
@@ -36,21 +37,22 @@ const BASE = process.env.N8N_BASE_URL ?? 'http://localhost:5678';
 const EMAIL = process.env.N8N_EMAIL ?? 'admin@example.com';
 const PASSWORD = process.env.N8N_PASSWORD ?? 'AnonymizatorTest123!';
 const NODE_TYPE = 'CUSTOM.anonymizator';
-const CREDENTIAL_TYPE = 'anonymizatorApi';
-const CREDENTIAL_NAME = 'Anonymizator API';
+const CREDENTIAL_TYPE = 'anonymizatorOAuth2Api';
+const CREDENTIAL_NAME = 'Anonymizator OAuth2 API';
 const WORKFLOW_FILE = resolve(here, '../e2e/anonymizator-e2e.workflow.json');
 const EXAMPLES_DIR = resolve(here, '../examples');
 const PACKAGE_TYPE_PREFIX = 'n8n-nodes-anonymizator.';
 
-function loadApiKey() {
-	if (process.env.ANON_API_KEY) return process.env.ANON_API_KEY.trim();
+/** A value from the environment, else from NAME=... in .env.dev. */
+function loadSetting(name) {
+	if (process.env[name]) return process.env[name].trim();
 	try {
 		const line = readFileSync(resolve(here, '../.env.dev'), 'utf8')
 			.split('\n')
-			.find((entry) => entry.startsWith('ANON_API_KEY='));
+			.find((entry) => entry.startsWith(`${name}=`));
 		if (!line) return undefined;
 		return line
-			.slice('ANON_API_KEY='.length)
+			.slice(name.length + 1)
 			.trim()
 			.replace(/^(['"])(.*)\1$/, '$2');
 	} catch {
@@ -58,16 +60,23 @@ function loadApiKey() {
 	}
 }
 
-const apiKey = loadApiKey();
-if (!apiKey) {
-	console.error('Set ANON_API_KEY, or put ANON_API_KEY=... in .env.dev');
+const clientId = loadSetting('ANON_CLIENT_ID');
+const clientSecret = loadSetting('ANON_CLIENT_SECRET');
+if (!clientId || !clientSecret) {
+	console.error('Set ANON_CLIENT_ID and ANON_CLIENT_SECRET, or put both in .env.dev');
 	process.exit(1);
 }
 
-/** Never let the key reach the console, whatever a response contains. */
+/**
+ * Never let the Client Secret or an access token n8n stored reach the console, whatever a response
+ * contains.
+ */
 function redact(value) {
 	const text = typeof value === 'string' ? value : JSON.stringify(value);
-	return (text === undefined ? String(value) : text).split(apiKey).join('<redacted>');
+	return (text === undefined ? String(value) : text)
+		.split(clientSecret)
+		.join('<redacted>')
+		.replace(/("(?:access|refresh|id)_?[tT]oken"\s*:\s*")[^"]*/g, '$1<redacted>');
 }
 const log = (...parts) => console.log(parts.map((p) => redact(p)).join(' '));
 
@@ -219,7 +228,14 @@ let credentialId;
 		const created = await req('/rest/credentials', {
 			method: 'POST',
 			cookie,
-			body: { name: CREDENTIAL_NAME, type: CREDENTIAL_TYPE, data: { apiKey } },
+			// grantType goes in the data too: n8n drops the stored token when a credential of the
+			// client credentials grant changes only if the data names the grant, so without it a
+			// changed secret would keep the old token.
+			body: {
+				name: CREDENTIAL_NAME,
+				type: CREDENTIAL_TYPE,
+				data: { clientId, clientSecret, grantType: 'clientCredentials' },
+			},
 		});
 		if (created.status !== 200) {
 			throw new Error(
@@ -234,7 +250,7 @@ let credentialId;
 
 	// The credential test the editor's "Test" button runs, sent the way the editor sends it: with
 	// the redacted data from GET ?includeData=true. n8n only restores stored values for fields that
-	// carry the blanking sentinel, so sending `data: {}` would test an empty key and fail.
+	// carry the blanking sentinel, so sending `data: {}` would test an empty secret and fail.
 	const stored = await req(`/rest/credentials/${credentialId}?includeData=true`, { cookie });
 	const tested = await req('/rest/credentials/test', {
 		method: 'POST',
@@ -403,7 +419,7 @@ if (process.env.KEEP_WORKFLOW === '1') {
 	await req(`/rest/workflows/${saved.id}/archive`, { method: 'POST', cookie });
 	const removed = await req(`/rest/workflows/${saved.id}`, { method: 'DELETE', cookie });
 	log(`workflow ${saved.id} deleted: HTTP ${removed.status} (KEEP_WORKFLOW=1 keeps it)`);
-	// The credential holds the real API key; do not leave it in the volume between runs.
+	// The credential holds the real Client Secret; do not leave it in the volume between runs.
 	const dropped = await req(`/rest/credentials/${credentialId}`, { method: 'DELETE', cookie });
 	log(`credential ${credentialId} deleted: HTTP ${dropped.status} (KEEP_WORKFLOW=1 keeps it)`);
 }

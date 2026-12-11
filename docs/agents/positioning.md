@@ -24,7 +24,7 @@ version n8n 2.44.5 ships) and the latest published packages of similar nodes. Fa
   substitution and map; random, non-guessable placeholders; Share Map Across Items and map
   continuation; `_NAME`/`_SURNAME` entries; `unresolvedPlaceholders`; the extension ID file and the
   extension's engine; an entity list from a signed server document; a credential test that tells a
-  bad key from a missing role.
+  refused token from a missing role.
 - Name competitors only in `docs/verification-submission.md`, one neutral sentence each; the README
   compares only with the built-in Guardrails node.
 

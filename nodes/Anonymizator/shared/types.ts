@@ -10,7 +10,7 @@ import type { IdFileV2 } from './placeholderMap';
 export const GATEWAY_BASE_URL = 'https://anon.prosecco37.com';
 
 /** Credential type name. Frozen once published. */
-export const CREDENTIAL_NAME = 'anonymizatorApi';
+export const CREDENTIAL_NAME = 'anonymizatorOAuth2Api';
 
 /**
  * Timeout of one `/v1/analyze` request (one part of a text), in milliseconds. The gateway's budget
