@@ -7,12 +7,12 @@ repo; reference detail lives in `docs/agents/` (index at the end).
 ## Quick facts
 
 - **What**: n8n community node (npm `n8n-nodes-anonymizator`) for the Anonymizator privacy gateway.
-- **Test**: `npm run lint && npm test && npm run scan` (scan is the real gate); `smoke`/`e2e` need the API key.
+- **Test**: `npm run lint && npm test && npm run scan` (scan is the real gate); `smoke`/`e2e` need the service identity.
 - **Build**: `npm ci`, then `npm run build` (`n8n-node build` into `dist/`).
 - **Release**: `npm run release` (bumps, tags, pushes) → `publish.yml` **stages** on npm; a maintainer approves. Never publish by hand; ask before any release.
 - **Branch flow**: feature branch → `git merge --no-ff` into `dev` → fast-forward `master` (release branch) from `dev`. Remote is GitHub.
-- **Secrets**: only the gateway key in `.env.dev` (`ANON_API_KEY`); never print or commit it (see "The API key").
-- **make**: `make check-quiet` (lint + build + unit tests, quiet), `make test-quiet` (build + unit tests), `make land BR=<branch> [DRY=1]`, `make prune-merged [APPLY=1]`, `make whereami`.
+- **Secrets**: only the service identity in `.env.dev` (`ANON_CLIENT_ID`, `ANON_CLIENT_SECRET`); never print or commit the secret or a token (see "The service identity").
+- **make**: `make check-quiet` (lint + build + unit tests, quiet), `make test-quiet` (build + unit tests), `make check-remote` (`check-quiet` on the on-prem gate node through infra's `scripts/remote-gate.sh`, `ci/gate.Containerfile`, extension checkout read-only; exit 3 = did not start, no local fallback), `make land BR=<branch> [DRY=1]`, `make prune-merged [APPLY=1]`, `make whereami`.
 - **Ships**: only `dist/` and `NOTICE` (`files` in `package.json`); `.claude/`, `docs/`, `test/`, `examples/` never ship.
 
 An n8n community node package for the Anonymizator privacy gateway. **Protect** replaces personal
@@ -32,7 +32,8 @@ Full table (wire strings, trust roots, headers, credential fields, output values
 `docs/agents/identifiers.md`. Read it before renaming anything. The rules:
 
 - Package `n8n-nodes-anonymizator` (unscoped, stays unscoped; no `publishConfig.access`), node
-  `anonymizator`, credential `anonymizatorApi`, codex id `n8n-nodes-anonymizator.anonymizator`,
+  `anonymizator`, credential `anonymizatorOAuth2Api` (since 0.6.0; `anonymizatorApi` before),
+  codex id `n8n-nodes-anonymizator.anonymizator`,
   gateway `https://anon.prosecco37.com` (no base URL field, on purpose).
 - Parameter names, option values and output field names are stored in saved workflows: adding is
   fine, renaming breaks users. Display names may change. New options default to the old behaviour.
@@ -55,7 +56,7 @@ install notes and the full release procedure: `docs/agents/commands-and-releasin
 | `npm run check:fields` | `fixedCollection` consistency guard. |
 | `npm run scan` | n8n's verification scanner on source and packed tarball. **The real gate.** Needs `dist/`. |
 | `npm run sbom` | trivy SBOMs of the dev toolchain into gitignored `sbom/`. |
-| `npm run smoke` | Built node against the **production** gateway, no n8n. Needs the key. |
+| `npm run smoke` | Built node against the **production** gateway, no n8n. Needs the service identity. |
 | `npm run e2e` | Built node in a real Docker n8n (`n8n:up` first; `n8n:reset` before believing a run). |
 | `npm run release` | Checks, bump, changelog, commit, tag, **push**. Outward-facing: only when the user asks. |
 
@@ -90,22 +91,40 @@ not evidence for the others. Read `docs/agents/testing.md` before changing tests
   nodes), not exit status. The Docker n8n binds `127.0.0.1:5678` only; keep it that way.
 - Node 22 skips the native ML-KEM cases; Node ≥ 24.7 runs them.
 
-## The API key
+## The service identity
 
-The real gateway key lives in `.env.dev` at the repo root as `ANON_API_KEY=...`. `smoke` and `e2e`
-read `process.env.ANON_API_KEY` first and fall back to parsing that file.
+The node authenticates only as a service identity: credential `anonymizatorOAuth2Api` extends n8n's
+`oAuth2Api` with the client credentials grant, and only Client ID and Client Secret are visible
+(token URL `https://auth.prosecco37.com/oauth/v2/token`, scope
+`openid urn:zitadel:iam:org:project:id:385228420042195233:aud`, HTTP Basic client authentication,
+all hidden and fixed). The Client ID is a Zitadel service user (`user` role on Anonymizator); n8n
+fetches the token and sends it as `Authorization: Bearer <token>` to the BFF in front of the
+gateway. The API key credential was removed in 0.6.0 (one way to sign in, decided by the owner).
+For `smoke` and `e2e` the pair lives in `.env.dev` at the repo root as `ANON_CLIENT_ID=...` and
+`ANON_CLIENT_SECRET=...`; both scripts read the environment first and fall back to that file.
 
-- **Never print it.** No `cat .env.dev`, no `env` dumps, no logging the credential. Both scripts pass
-  everything they print through a redaction step. To check the key did not leak, grep for it
-  silently (`grep -rqF -- "$ANON_API_KEY" ...`) and report only the hit count.
+- **Never print the secret or a token.** No `cat .env.dev`, no `env` dumps, no logging the
+  credential. Both scripts pass everything they print through a redaction step (the secret, and the
+  tokens smoke fetches). To check nothing leaked, grep for the secret silently
+  (`grep -rqF -- "$ANON_CLIENT_SECRET" ...`) and report only the hit count.
 - **Never commit it.** `.gitignore` has `.env*`. The package ships only `dist/`.
 - **Never mount the repo into Docker.** `docker-compose.yml` mounts only `./dist` and
   `./package.json`, because mounting the whole repo would put `.env.dev` inside the container. The
-  e2e script creates the credential over n8n's REST API instead.
-- The key is a Zitadel service-user token (`user` role on Anonymizator), sent as
-  `Authorization: Bearer <key>` to the BFF in front of the gateway. Customers manage keys in the
-  Prosecco 37 Anonymizator user portal, which has no public URL yet: every place it belongs carries
-  `TODO(api-key-portal)`.
+  e2e script creates the credential over n8n's REST API instead, with `grantType:
+  'clientCredentials'` in its data: without it n8n keeps the old token when the secret changes.
+- **The scope is mandatory.** A token without the project audience is refused by the gateway (401);
+  `test/scaffold.test.mjs` pins the exact string.
+- **Renewal is n8n's.** n8n fetches a new token only after a **thrown** 401, so `send()` in
+  `gateway.ts` passes `ignoreHttpStatusErrors: { ignore: true, except: [401] }`; a 401 still there
+  after n8n's one renewal and resend comes back as status 401 (`auth_required`). There is no retry
+  loop of our own. Bodies stay Buffers: n8n cannot resend a stream or FormData after a renewal.
+- **A refused Client ID or Client Secret is thrown, not a status**: EAUTH (the NodeApiError's
+  `httpCode` on a renewal, or further down `cause`), or a message starting "Failed to acquire OAuth2
+  access token" on the first token request. `send()` maps it to `credentials_rejected` by those two
+  signs only, never by the provider's code (a wrong secret answers `invalid_request`, an unknown
+  client `invalid_client`) or text.
+- Organisation administrators create the Client ID and Client Secret at
+  <https://billing.prosecco37.com>, under **Service identities** (the README's Credentials section names it).
 
 ## Crypto and post-quantum policy
 

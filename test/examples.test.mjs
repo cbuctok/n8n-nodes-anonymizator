@@ -82,7 +82,7 @@ test('protect-llm-reveal: Protect feeds the chain, Reveal reads the chain output
 	);
 	const byName = Object.fromEntries(workflow.nodes.map((n) => [n.name, n]));
 	assert.equal(byName.Protect.parameters.operation, undefined, 'Protect is the default operation');
-	assert.ok(byName.Protect.credentials.anonymizatorApi);
+	assert.ok(byName.Protect.credentials.anonymizatorOAuth2Api);
 	assert.equal(byName['Draft Reply'].type, '@n8n/n8n-nodes-langchain.chainLlm');
 	assert.match(byName['Draft Reply'].parameters.text, /\{\{ \$json\.protectedText \}\}/);
 	assert.match(byName['Draft Reply'].parameters.text, /placeholder/i);

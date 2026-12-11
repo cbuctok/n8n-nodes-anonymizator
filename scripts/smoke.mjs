@@ -2,16 +2,21 @@
  * Drives the COMPILED node against the live Anonymizator gateway (https://anon.prosecco37.com)
  * with a fake n8n `this` context.
  *
- * The fake `httpRequestWithAuthentication` performs a real `fetch`, adds the Bearer header the
- * credential's `authenticate` block would add, and honours the request options the node relies on
- * the way n8n's helper does: `disableFollowRedirect` (a 302 comes back as 302), `ignoreHttpStatusErrors`
- * (no throw on 4xx/5xx), `returnFullResponse` ({ body, headers, statusCode }), `encoding: 'arraybuffer'`
- * (body is a Buffer), `json: false` and `timeout`.
+ * The fake `httpRequestWithAuthentication` does what n8n's OAuth2 path does for the credential
+ * (client credentials): it fetches an access token from the credential's token URL with HTTP Basic
+ * and the credential's scope (both read from the compiled credential), sends it as a Bearer token,
+ * and after a thrown 401 fetches a new token and sends the request once more. It performs a real
+ * `fetch` and honours the request options the node relies on the way n8n's helper does:
+ * `disableFollowRedirect` (a 302 comes back as 302), `ignoreHttpStatusErrors` (`true`, or
+ * `{ ignore: true, except: [401] }`: no throw except on the listed statuses), `returnFullResponse`
+ * ({ body, headers, statusCode }), `encoding: 'arraybuffer'` (body is a Buffer), `json: false` and
+ * `timeout`.
  *
- * Only synthetic text is sent. The API key is never printed.
+ * Only synthetic text is sent. The Client Secret and the access tokens are never printed.
  *
  * Usage: npm run build && npm run smoke
- *        (key from ANON_API_KEY, or ANON_API_KEY=... in .env.dev next to package.json)
+ *        (ANON_CLIENT_ID and ANON_CLIENT_SECRET from the environment, or from .env.dev next to
+ *        package.json)
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -26,17 +31,28 @@ const DIST = resolve(here, '../dist/nodes/Anonymizator');
 const { Anonymizator } = require(`${DIST}/Anonymizator.node.js`);
 const gateway = require(`${DIST}/shared/gateway.js`);
 const chunker = require(`${DIST}/shared/chunker.js`);
+const { AnonymizatorOAuth2Api } = require(
+	resolve(here, '../dist/credentials/AnonymizatorOAuth2Api.credentials.js'),
+);
 const { NodeApiError, NodeOperationError } = require('n8n-workflow');
 
-function loadApiKey() {
-	if (process.env.ANON_API_KEY) return process.env.ANON_API_KEY.trim();
+/** The credential's fixed OAuth2 fields (token URL, scope...), as the package ships them. */
+const FIXED = Object.fromEntries(
+	new AnonymizatorOAuth2Api().properties
+		.filter((p) => p.type === 'hidden')
+		.map((p) => [p.name, p.default]),
+);
+
+/** A value from the environment, else from NAME=... in .env.dev. */
+function loadSetting(name) {
+	if (process.env[name]) return process.env[name].trim();
 	try {
 		const line = readFileSync(resolve(here, '../.env.dev'), 'utf8')
 			.split('\n')
-			.find((entry) => entry.startsWith('ANON_API_KEY='));
+			.find((entry) => entry.startsWith(`${name}=`));
 		if (!line) return undefined;
 		return line
-			.slice('ANON_API_KEY='.length)
+			.slice(name.length + 1)
 			.trim()
 			.replace(/^(['"])(.*)\1$/, '$2');
 	} catch {
@@ -44,51 +60,139 @@ function loadApiKey() {
 	}
 }
 
-const apiKey = loadApiKey();
-if (!apiKey) {
-	console.error('Set ANON_API_KEY, or put ANON_API_KEY=... in .env.dev');
+const CREDENTIALS = {
+	clientId: loadSetting('ANON_CLIENT_ID'),
+	clientSecret: loadSetting('ANON_CLIENT_SECRET'),
+};
+if (!CREDENTIALS.clientId || !CREDENTIALS.clientSecret) {
+	console.error('Set ANON_CLIENT_ID and ANON_CLIENT_SECRET, or put both in .env.dev');
 	process.exit(1);
 }
 
-/** Never let the key reach the console, whatever a failure message contains. */
+/** The Client Secret and every access token fetched; none of them may reach the console. */
+const secrets = new Set([CREDENTIALS.clientSecret]);
+
 function redact(value) {
-	const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-	return text === undefined ? String(value) : text.split(apiKey).join('<redacted>');
+	let text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+	if (text === undefined) return String(value);
+	for (const secret of secrets) text = text.split(secret).join('<redacted>');
+	return text;
 }
 
 let requestCount = 0;
 let analyzeCount = 0;
+let tokenCount = 0;
+let renewalCount = 0;
 
-/** Stand-in for n8n's `httpRequestWithAuthentication`, mirroring its option handling. */
-function makeHttp(key) {
+const NODE = {
+	id: 'smoke',
+	name: 'Anonymizator',
+	type: 'n8n-nodes-anonymizator.anonymizator',
+	typeVersion: 1,
+	position: [0, 0],
+	parameters: {},
+};
+
+/**
+ * n8n's client credentials token request: HTTP Basic with the Client ID and Client Secret as they
+ * are, `grant_type` and the credential's scope in the body. A refusal throws client-oauth2's EAUTH
+ * error; the provider's own code (`invalid_request`, `invalid_client`) only goes into the message.
+ */
+async function fetchToken({ clientId, clientSecret, scope = FIXED.scope }) {
+	tokenCount++;
+	const response = await fetch(FIXED.accessTokenUrl, {
+		method: 'POST',
+		headers: {
+			Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`,
+			'Content-Type': 'application/x-www-form-urlencoded',
+			Accept: 'application/json',
+		},
+		body: new URLSearchParams({ grant_type: 'client_credentials', scope }).toString(),
+	});
+	const data = await response.json().catch(() => ({}));
+	// shortcut: any answer without a token counts as a refusal (EAUTH), a 5xx included; enough here.
+	if (!response.ok || typeof data.access_token !== 'string') {
+		throw Object.assign(
+			new Error(`token request refused (HTTP ${response.status}, ${data.error ?? 'no code'})`),
+			{ code: 'EAUTH' },
+		);
+	}
+	secrets.add(data.access_token);
+	return data.access_token;
+}
+
+/** n8n's stored token per credential (Client ID, Client Secret and scope). */
+const tokens = new Map();
+const tokenKey = (credentials) =>
+	`${credentials.clientId}\n${credentials.clientSecret}\n${credentials.scope ?? FIXED.scope}`;
+
+/** Whether n8n's helper throws for this status under `ignoreHttpStatusErrors`. */
+function throwsOn(options, status) {
+	if (status >= 200 && status < 300) return false;
+	const ignore = options.ignoreHttpStatusErrors;
+	if (ignore === true) return false;
+	if (ignore && typeof ignore === 'object' && ignore.ignore === true) {
+		return ignore.except.includes(status);
+	}
+	return true;
+}
+
+/** One real HTTP request with the access token. */
+async function sendWithToken(options, accessToken) {
+	requestCount++;
+	if (options.method === 'POST') analyzeCount++;
+	const controller = new AbortController();
+	const timer = options.timeout ? setTimeout(() => controller.abort(), options.timeout) : null;
+	try {
+		return await fetch(options.url, {
+			method: options.method ?? 'GET',
+			headers: { ...options.headers, Authorization: `Bearer ${accessToken}` },
+			body: options.body,
+			redirect: options.disableFollowRedirect ? 'manual' : 'follow',
+			signal: controller.signal,
+		});
+	} catch (error) {
+		if (controller.signal.aborted) {
+			const timeout = new Error(`timeout of ${options.timeout}ms exceeded`);
+			timeout.code = 'ECONNABORTED';
+			throw timeout;
+		}
+		throw error;
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
+/** Stand-in for n8n's `httpRequestWithAuthentication` on an OAuth2 credential. */
+function makeHttp(credentials) {
+	const key = tokenKey(credentials);
+	async function token(renew) {
+		if (!renew && tokens.has(key)) return tokens.get(key);
+		let value;
+		try {
+			value = await fetchToken(credentials);
+		} catch (error) {
+			// As n8n: the first token request fails as "Failed to acquire OAuth2 access token", a
+			// renewal with the EAUTH error itself, both wrapped by n8n-core.
+			throw new NodeApiError(
+				NODE,
+				renew ? error : new Error('Failed to acquire OAuth2 access token', { cause: error }),
+			);
+		}
+		tokens.set(key, value);
+		return value;
+	}
 	return async function httpRequestWithAuthentication(credentialsType, options) {
-		assert.equal(credentialsType, 'anonymizatorApi');
+		assert.equal(credentialsType, 'anonymizatorOAuth2Api');
 		assert.ok(
 			options.body === undefined || Buffer.isBuffer(options.body),
-			'request bodies must be Buffers',
+			'request bodies must be Buffers (n8n cannot resend a stream after a token renewal)',
 		);
-		requestCount++;
-		if (options.method === 'POST') analyzeCount++;
-		const controller = new AbortController();
-		const timer = options.timeout ? setTimeout(() => controller.abort(), options.timeout) : null;
-		let response;
-		try {
-			response = await fetch(options.url, {
-				method: options.method ?? 'GET',
-				headers: { ...options.headers, Authorization: `Bearer ${key.trim()}` },
-				body: options.body,
-				redirect: options.disableFollowRedirect ? 'manual' : 'follow',
-				signal: controller.signal,
-			});
-		} catch (error) {
-			if (controller.signal.aborted) {
-				const timeout = new Error(`timeout of ${options.timeout}ms exceeded`);
-				timeout.code = 'ECONNABORTED';
-				throw timeout;
-			}
-			throw error;
-		} finally {
-			if (timer) clearTimeout(timer);
+		let response = await sendWithToken(options, await token(false));
+		// A thrown 401: n8n fetches a new token and sends the same request once more.
+		if (response.status === 401 && throwsOn(options, 401)) {
+			renewalCount++;
+			response = await sendWithToken(options, await token(true));
 		}
 
 		const raw = Buffer.from(await response.arrayBuffer());
@@ -103,10 +207,14 @@ function makeHttp(key) {
 		}
 		const headers = Object.fromEntries(response.headers.entries());
 
-		if (!options.ignoreHttpStatusErrors && (response.status < 200 || response.status >= 300)) {
-			const error = new Error(`Request failed with status code ${response.status}`);
-			error.response = { status: response.status, headers, data: body };
-			throw error;
+		if (throwsOn(options, response.status)) {
+			// As n8n-core rethrows it: a NodeApiError carrying the status as httpCode.
+			throw new NodeApiError(
+				NODE,
+				Object.assign(new Error(`Request failed with status code ${response.status}`), {
+					httpCode: String(response.status),
+				}),
+			);
 		}
 		if (options.returnFullResponse) {
 			return { body, headers, statusCode: response.status, statusMessage: response.statusText };
@@ -114,15 +222,6 @@ function makeHttp(key) {
 		return body;
 	};
 }
-
-const NODE = {
-	id: 'smoke',
-	name: 'Anonymizator',
-	type: 'n8n-nodes-anonymizator.anonymizator',
-	typeVersion: 1,
-	position: [0, 0],
-	parameters: {},
-};
 
 function getPath(object, path) {
 	let value = object;
@@ -137,7 +236,7 @@ function getPath(object, path) {
  * @param {object | ((itemIndex: number) => object)} params node parameters, per item via a function
  * @param {object} [setup]
  */
-function makeContext(params, { items = [{}], key = apiKey, helpers = true } = {}) {
+function makeContext(params, { items = [{}], credentials = CREDENTIALS, helpers = true } = {}) {
 	return {
 		getNode: () => NODE,
 		getInputData: () => items.map((json) => ({ json })),
@@ -150,9 +249,12 @@ function makeContext(params, { items = [{}], key = apiKey, helpers = true } = {}
 			}
 			return structuredClone(value);
 		},
-		getCredentials: async () => ({ apiKey: key }),
+		getCredentials: async () => ({
+			clientId: credentials.clientId,
+			clientSecret: credentials.clientSecret,
+		}),
 		continueOnFail: () => false,
-		helpers: helpers ? { httpRequestWithAuthentication: makeHttp(key) } : {},
+		helpers: helpers ? { httpRequestWithAuthentication: makeHttp(credentials) } : {},
 	};
 }
 
@@ -691,40 +793,55 @@ await scenario('Protect and Detect with Include Possible IDs', async () => {
 	for (const p of detected.possibleIds) assert.equal(text.slice(p.start, p.end), p.value);
 });
 
-await scenario('Bad API key: friendly rejected-key error, not success', async () => {
+await scenario('Wrong Client Secret: the token request is refused, nothing sent', async () => {
 	gateway.clearGatewayCaches();
+	const before = requestCount;
 	let caught;
 	try {
-		await execute(protect(TEXT), { key: 'anon_not_a_real_key_0000000000' });
+		await execute(protect(TEXT), {
+			credentials: { ...CREDENTIALS, clientSecret: 'not-the-client-secret-0000000000' },
+		});
 	} catch (error) {
 		caught = error;
 	}
 	assert.ok(caught, 'the node must fail');
 	console.log(
-		`${caught.constructor.name}: ${redact(caught.message)}\n  httpCode: ${caught.httpCode}\n  description: ${redact(caught.description)}`,
+		`${caught.constructor.name}: ${redact(caught.message)}\n  description: ${redact(caught.description)}`,
 	);
-	assert.ok(caught instanceof NodeApiError || caught instanceof NodeOperationError);
-	assert.equal(caught.message, 'The Anonymizator API key was rejected');
+	assert.ok(caught instanceof NodeOperationError);
+	assert.equal(caught.message, 'The Client ID or Client Secret was rejected');
+	assert.equal(requestCount, before, 'no gateway request without a token');
 });
 
-await scenario('Bad API key with a warm keyconfig cache (rejected on /v1/analyze)', async () => {
-	await execute(protect('Hello Janez Novak'));
+await scenario('A stale access token: 401, a new token, the request sent once more', async () => {
+	tokens.set(tokenKey(CREDENTIALS), 'stale-access-token-for-smoke');
+	const renewals = renewalCount;
+	const [out] = await execute(protect(TEXT));
+	assert.equal(renewalCount, renewals + 1, 'one renewal');
+	assert.ok(!out.protectedText.includes(PERSON), 'name replaced');
+	console.log(`renewed once; encryption ${out.encryption}`);
+});
+
+await scenario('A token without the project audience: refused after the renewal', async () => {
+	gateway.clearGatewayCaches();
 	let caught;
 	try {
-		await execute(protect(TEXT), { key: 'anon_not_a_real_key_0000000000' });
+		await execute(protect(TEXT), { credentials: { ...CREDENTIALS, scope: 'openid' } });
 	} catch (error) {
 		caught = error;
 	}
 	assert.ok(caught, 'the node must fail');
 	console.log(`${caught.constructor.name}: ${caught.message} (httpCode ${caught.httpCode})`);
-	assert.equal(caught.message, 'The Anonymizator API key was rejected');
+	assert.ok(caught instanceof NodeApiError);
+	assert.equal(caught.message, 'The Anonymizator gateway did not accept the access token');
+	assert.equal(caught.httpCode, '401');
 });
 
 console.log('\n=== Summary');
 for (const { label, ok, ms } of results) {
 	console.log(`${ok ? 'PASS' : 'FAIL'}  ${label} (${ms} ms)`);
 }
-console.log(`${requestCount} gateway requests`);
+console.log(`${requestCount} gateway requests, ${tokenCount} token requests`);
 const failed = results.filter((r) => !r.ok).length;
 console.log(failed === 0 ? 'Smoke passed' : `Smoke FAILED (${failed})`);
 process.exit(failed === 0 ? 0 : 1);

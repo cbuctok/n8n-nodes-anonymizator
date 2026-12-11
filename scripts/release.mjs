@@ -14,8 +14,8 @@
  *
  * Before anything is written, it runs lint, the unit tests (which build) and n8n's verification
  * scanner. The scanner is stricter than local lint, and a tag that CI would refuse to stage is a
- * wasted version number. Live checks (`npm run smoke`, `npm run e2e`) need the API key and Docker,
- * so they are left to the person releasing; see AGENTS.md.
+ * wasted version number. Live checks (`npm run smoke`, `npm run e2e`) need the service identity's
+ * Client ID and Client Secret, and Docker, so they are left to the person releasing; see AGENTS.md.
  *
  * Requires a clean tree and no upstream drift, because a tag is a promise about a commit. Refusing
  * early is cheaper than a tag pointing at something nobody reviewed.

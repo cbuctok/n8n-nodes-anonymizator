@@ -5,10 +5,11 @@
  * Port of the extension's `lib/gateway.js` (`gatewayFetch`, `acquireHpkeConfig`, `analyzeSealed`,
  * `codePointSpansToUtf16`, `possibleSpans`, `effectiveMaxTextChars`) and `lib/capabilities.js`.
  *
- * Every request goes through `ctx.helpers.httpRequestWithAuthentication.call(ctx, 'anonymizatorApi',
- * { disableFollowRedirect: true, ignoreHttpStatusErrors: true, returnFullResponse: true,
- * encoding: 'arraybuffer', json: false, timeout })` with Buffer bodies only, from an execute or a
- * load-options context alike.
+ * Every request goes through `ctx.helpers.httpRequestWithAuthentication.call(ctx,
+ * 'anonymizatorOAuth2Api', { disableFollowRedirect: true, ignoreHttpStatusErrors: { ignore: true,
+ * except: [401] }, returnFullResponse: true, encoding: 'arraybuffer', json: false, timeout })` with
+ * Buffer bodies only, from an execute or a load-options context alike. The 401 is left to throw so
+ * n8n's OAuth2 helper fetches a new token and sends the request once more (`send`).
  *
  * Behaviour:
  * - a text longer than one request is cut into parts (`chunker.ts`, the extension's and web app's
@@ -389,6 +390,29 @@ function passesThrough(error: unknown): boolean {
 	return !(cause instanceof Error) || isN8nError(cause);
 }
 
+const TOKEN_REQUEST_FAILED = /^Failed to acquire OAuth2 access token/;
+
+/**
+ * Whether n8n's token request was refused, that is the identity provider rejected the credential's
+ * Client ID or Client Secret. n8n throws that instead of answering with a status: code EAUTH (the
+ * NodeApiError's httpCode when the token is renewed after a 401, or further down the `cause`
+ * chain), or, on the first token request, a message starting "Failed to acquire OAuth2 access
+ * token". The provider's own error code and text vary (a wrong secret and an unknown client answer
+ * differently) and are not read.
+ * shortcut: a token endpoint that cannot be reached on the first token request reads as rejected if
+ * n8n words that failure with the same prefix; tell the two apart by the cause's code once seen.
+ */
+function clientRejected(error: unknown): boolean {
+	let link: unknown = error;
+	for (let depth = 0; depth < 4 && (link instanceof Error || isRecord(link)); depth += 1) {
+		const httpCode = (link as { httpCode?: unknown }).httpCode;
+		if (errorProperty(link, 'code') === 'EAUTH' || String(httpCode) === 'EAUTH') return true;
+		if (TOKEN_REQUEST_FAILED.test(errorProperty(link, 'message'))) return true;
+		link = (link as { cause?: unknown }).cause;
+	}
+	return false;
+}
+
 /** A failure thrown by the HTTP helper with no response at all: `timeout` or `offline`. */
 function transportCode(error: unknown): 'timeout' | 'offline' {
 	const cause: unknown = error instanceof Error ? error.cause : undefined;
@@ -398,9 +422,11 @@ function transportCode(error: unknown): 'timeout' | 'offline' {
 }
 
 /**
- * One HTTP attempt. Throws n8n's own errors (for example missing credentials) unchanged; returns
- * `timeout` / `offline` for a request that got no response, also when n8n-core wrapped the
- * transport failure in a NodeApiError.
+ * One HTTP attempt, as far as this layer is concerned: n8n's OAuth2 helper may send it twice (a
+ * 401 makes it fetch a new token and send the same request once more). Throws n8n's own errors
+ * (for example missing credentials) unchanged; returns `credentials_rejected` when the token
+ * request was refused, and `timeout` / `offline` for a request that got no response, also when
+ * n8n-core wrapped the transport failure in a NodeApiError.
  */
 async function send(
 	ctx: GatewayContext,
@@ -417,7 +443,11 @@ async function send(
 				? { Accept: 'application/json' }
 				: { 'Content-Type': OCTET_STREAM, Accept: `${OCTET_STREAM}, application/json` },
 		disableFollowRedirect: true,
-		ignoreHttpStatusErrors: true,
+		// Every status comes back as a response except 401, which must throw: n8n's OAuth2 helper
+		// fetches a new token and resends only after a thrown 401. The resent body is the same Buffer
+		// (a stream could not be resent); the gateway never saw the first copy, because the 401 comes
+		// from the proxy in front of it, so the frame is not a replay.
+		ignoreHttpStatusErrors: { ignore: true, except: [401] },
 		returnFullResponse: true,
 		encoding: 'arraybuffer',
 		json: false,
@@ -435,6 +465,12 @@ async function send(
 		thrown = error;
 	}
 	if (failed) {
+		// Still 401 after n8n's one renewal and resend: the status it is (auth_required, or nothing
+		// for the passive capabilities fetch). No retry of our own.
+		if (String((thrown as { httpCode?: unknown } | undefined)?.httpCode) === '401') {
+			return { statusCode: 401, headers: {}, contentType: '', body: Buffer.alloc(0) };
+		}
+		if (clientRejected(thrown)) return { ok: false, error: 'credentials_rejected' };
 		if (passesThrough(thrown)) throw thrown;
 		return { ok: false, error: transportCode(thrown) };
 	}
@@ -1186,10 +1222,11 @@ async function refreshCapabilities(
 		credentialFailure ||
 		(result &&
 			!result.ok &&
-			result.status !== undefined &&
-			((result.status >= 300 && result.status < 400) ||
-				result.status === 401 ||
-				result.status === 403))
+			(result.error === 'credentials_rejected' ||
+				(result.status !== undefined &&
+					((result.status >= 300 && result.status < 400) ||
+						result.status === 401 ||
+						result.status === 403))))
 	) {
 		// About one credential, while this cache is per process: not an attempt, so another
 		// credential (or a sign-in right after) does not wait out the backoff. The extension skips the
@@ -1209,8 +1246,8 @@ async function refreshCapabilities(
  * The server's verified capabilities document, or null on ANY failure (no document, 404 from an
  * older gateway, auth, HTTP, verification, stale, below the serial floor). Passive: never throws.
  * Cached for 5 minutes (re-checked against its time window and the floor on every use); after a
- * failed attempt the next one waits 5 minutes. A credential failure (missing credential, 3xx, 401,
- * 403) is not an attempt: the cache is per process, shared by every credential. Callers use their bundled data when this is null.
+ * failed attempt the next one waits 5 minutes. A credential failure (missing credential, a
+ * rejected Client ID or Client Secret, 3xx, 401, 403) is not an attempt: the cache is per process, shared by every credential. Callers use their bundled data when this is null.
  */
 export async function fetchCapabilities(
 	ctx: GatewayContext,

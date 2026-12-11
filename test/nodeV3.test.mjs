@@ -16,7 +16,9 @@ import { NATIVE_MLKEM, NATIVE_SKIP, makeFakeGatewayV3 } from './helpers/pgwV3.mj
 const require = createRequire(import.meta.url);
 const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
 const { Anonymizator } = require(`${DIST}nodes/Anonymizator/Anonymizator.node.js`);
-const { AnonymizatorApi } = require(`${DIST}credentials/AnonymizatorApi.credentials.js`);
+const { AnonymizatorOAuth2Api } = require(
+	`${DIST}credentials/AnonymizatorOAuth2Api.credentials.js`,
+);
 const gateway = require(`${DIST}nodes/Anonymizator/shared/gateway.js`);
 const { encryptionMode } = require(`${DIST}nodes/Anonymizator/actions/protect.js`);
 const { NodeOperationError } = require('n8n-workflow');
@@ -37,16 +39,17 @@ const NODE = {
 	position: [0, 0],
 	parameters: {},
 };
-const PQ_ON = { apiKey: 'test', showExperimental: true, postQuantum: true };
+const PQ_ON = { clientId: 'test', showExperimental: true, postQuantum: true };
 
 describe('credential: Encryption', () => {
-	const c = new AnonymizatorApi();
+	const c = new AnonymizatorOAuth2Api();
 	const names = c.properties.map((p) => p.name);
+	const last = names.length - 1;
 
 	test('is the last property, behind Show Experimental Options, Automatic by default', () => {
-		assert.deepEqual(names, ['apiKey', 'showExperimental', 'postQuantum']);
-		const gate = c.properties[1];
-		const mode = c.properties[2];
+		assert.deepEqual(names.slice(-2), ['showExperimental', 'postQuantum']);
+		const gate = c.properties[last - 1];
+		const mode = c.properties[last];
 		assert.equal(gate.type, 'boolean');
 		assert.equal(gate.default, false);
 		assert.equal(gate.displayOptions, undefined);
@@ -64,10 +67,10 @@ describe('credential: Encryption', () => {
 		assert.ok(mode.options.some((o) => o.value === mode.default));
 	});
 
-	test('keeps the 0.4.0 field name and values, so old credentials keep their meaning', () => {
+	test('keeps the field name and values of 0.4.0 and 0.5.0', () => {
 		// 0.4.0 stored `postQuantum` as a boolean: true (with the gate on) was the experimental
 		// post-quantum option, which is now Always Post-Quantum; false or absent is Automatic.
-		const mode = c.properties[2];
+		const mode = c.properties[last];
 		assert.equal(mode.name, 'postQuantum');
 		assert.equal(
 			mode.options.find((o) => o.value === true).name,
@@ -77,7 +80,7 @@ describe('credential: Encryption', () => {
 	});
 
 	test('says what each choice does honestly', () => {
-		const mode = c.properties[2];
+		const mode = c.properties[last];
 		const always = mode.options.find((o) => o.value === true).description;
 		const automatic = mode.options.find((o) => o.value === false).description;
 		assert.match(always, /not been independently audited/);
@@ -87,7 +90,7 @@ describe('credential: Encryption', () => {
 		assert.match(automatic, /Never uses bundled post-quantum code/);
 		assert.match(mode.description, /connection test checks standard encryption only/);
 		assert.match(mode.description, /encryption field/);
-		assert.match(c.properties[1].description, /^Whether /);
+		assert.match(c.properties[last - 1].description, /^Whether /);
 	});
 
 	test('the credential test request is unchanged (standard encryption only)', () => {
@@ -105,13 +108,13 @@ describe('encryptionMode (the reader, and the 0.4.0 migration)', () => {
 	test('Always Post-Quantum only when both booleans are exactly true (0.4.0 option on)', async () => {
 		assert.equal(await read(PQ_ON), 'postQuantum');
 		for (const credentials of [
-			{ apiKey: 'test' },
-			{ apiKey: 'test', postQuantum: true },
-			{ apiKey: 'test', showExperimental: true },
-			{ apiKey: 'test', showExperimental: false, postQuantum: true },
-			{ apiKey: 'test', showExperimental: true, postQuantum: false },
-			{ apiKey: 'test', showExperimental: 'true', postQuantum: 'true' },
-			{ apiKey: 'test', showExperimental: 1, postQuantum: 1 },
+			{ clientId: 'test' },
+			{ clientId: 'test', postQuantum: true },
+			{ clientId: 'test', showExperimental: true },
+			{ clientId: 'test', showExperimental: false, postQuantum: true },
+			{ clientId: 'test', showExperimental: true, postQuantum: false },
+			{ clientId: 'test', showExperimental: 'true', postQuantum: 'true' },
+			{ clientId: 'test', showExperimental: 1, postQuantum: 1 },
 		]) {
 			assert.equal(await read(credentials), 'automatic', JSON.stringify(credentials));
 		}
@@ -201,9 +204,9 @@ describe('Protect and Detect through the real gateway with a v2 + v3 fake', () =
 	}
 
 	const AUTOMATIC_CREDENTIALS = [
-		{ apiKey: 'test' },
-		{ apiKey: 'test', showExperimental: false, postQuantum: true },
-		{ apiKey: 'test', showExperimental: true, postQuantum: false },
+		{ clientId: 'test' },
+		{ clientId: 'test', showExperimental: false, postQuantum: true },
+		{ clientId: 'test', showExperimental: true, postQuantum: false },
 	];
 
 	test('Always Post-Quantum: Protect sends v3 frames only, and the result reveals', async () => {
@@ -277,7 +280,7 @@ describe('Protect and Detect through the real gateway with a v2 + v3 fake', () =
 		seams = { ...baseSeams, nativeMlKem: false };
 		for (const operation of ['protect', 'detect']) {
 			gateway.clearGatewayCaches();
-			const { gw, ctx } = setup({ credentials: { apiKey: 'test' } });
+			const { gw, ctx } = setup({ credentials: { clientId: 'test' } });
 			const [item] = await run(ctx, { operation, text: 'Janez Novak' });
 			assert.equal(item.json.encryption, 'v2');
 			assert.deepEqual(gw.versions(), [2]);
@@ -286,7 +289,7 @@ describe('Protect and Detect through the real gateway with a v2 + v3 fake', () =
 	});
 
 	test('Automatic, gateway without v3: v2, as before', async () => {
-		const { gw, ctx } = setup({ credentials: { apiKey: 'test' }, offerV3: false });
+		const { gw, ctx } = setup({ credentials: { clientId: 'test' }, offerV3: false });
 		const [item] = await run(ctx, { operation: 'detect', text: 'Janez Novak' });
 		assert.equal(item.json.entityCount, 1);
 		assert.equal(item.json.encryption, 'v2');
@@ -297,7 +300,7 @@ describe('Protect and Detect through the real gateway with a v2 + v3 fake', () =
 		'Automatic, v3 withdrawn after a v3 attempt: the withdrawn message, never resent as v2',
 		{ skip: NATIVE_SKIP },
 		async () => {
-			const { gw, ctx } = setup({ credentials: { apiKey: 'test' } });
+			const { gw, ctx } = setup({ credentials: { clientId: 'test' } });
 			gw.v3.enabled = false;
 			const helper = gw.ctx.helpers.httpRequestWithAuthentication;
 			gw.ctx.helpers.httpRequestWithAuthentication = async function (name, request) {
@@ -330,7 +333,7 @@ describe('Protect and Detect through the real gateway with a v2 + v3 fake', () =
 
 	test("Include Input Fields never carries an input item's encryption over", async () => {
 		seams = { ...baseSeams, nativeMlKem: false };
-		const { ctx } = setup({ credentials: { apiKey: 'test' } });
+		const { ctx } = setup({ credentials: { clientId: 'test' } });
 		ctx.getInputData = () => [{ json: { encryption: 'v3-native', body: 'x' } }];
 		const [item] = await run(ctx, {
 			operation: 'detect',

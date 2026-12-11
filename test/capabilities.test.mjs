@@ -19,6 +19,7 @@ import {
 	loadExtHpke,
 	makeFakeGateway,
 	makeTrustChain,
+	tokenRefused,
 } from './helpers/pgw.mjs';
 
 const require = createRequire(import.meta.url);
@@ -455,6 +456,19 @@ describe('fetchCapabilities (fake gateway)', () => {
 			},
 		};
 		assert.equal(await G.fetchCapabilities(wrapped, options), null);
+		assert.ok(await G.fetchCapabilities(gw.ctx, { ...options, nowSeconds: now + 10 }));
+	});
+
+	it('a refused Client ID or Client Secret (nothing sent) does not start the backoff', async () => {
+		const { gw, options } = setup();
+		const refused = {
+			helpers: {
+				async httpRequestWithAuthentication() {
+					throw tokenRefused(NODE, 'invalid_request', 'first');
+				},
+			},
+		};
+		assert.equal(await G.fetchCapabilities(refused, options), null);
 		assert.ok(await G.fetchCapabilities(gw.ctx, { ...options, nowSeconds: now + 10 }));
 	});
 
