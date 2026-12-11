@@ -57,11 +57,15 @@ These were all found by hitting real failures. Do not undo them.
   inline comments, a rule the scanner does not check. Keep every comment in `nodes/`, `credentials/`,
   `scripts/` and `test/` in English, including in code ported from the extension.
 - **The credential test request needs `disableFollowRedirect: true`** and `responseCode` rules for
-  302, 401 and 403. Without them an invalid key passes the test, or fails with n8n's unhelpful
-  "Found". n8n 2.x applies `authenticate` to the test request; the header is repeated in `test`
-  anyway for versions that build it from the request object alone.
+  302, 401 and 403. Without them a refused token passes the test, or fails with n8n's unhelpful
+  "Found". The OAuth2 credential has no `authenticate` block: n8n's OAuth2 path fetches the token
+  and signs the test request. Without a `test` request n8n reports an OAuth2 credential as not
+  connected until its first run.
+- **OAuth2 credential names**: a credential that extends `oAuth2Api` needs a `name` and class name
+  ending in `OAuth2Api` and a display name ending in "OAuth2 API" (`cred-class-name-missing-oauth2-suffix`,
+  `cred-class-field-name-missing-oauth2`, `cred-class-field-display-name-missing-oauth2`).
 - **Testing the credential over REST needs the stored data.** `POST /rest/credentials/test` with
-  `data: {}` reports "API key rejected" for a good key, because n8n only fills in the stored secret
+  `data: {}` fails for a good Client Secret, because n8n only fills in the stored secret
   when the request marks the field as hidden. Fetch the credential with `?includeData=true` first and
   send that back, as the editor does. On n8n 2.41.7 and 2.44.5 the endpoint works (judgment's note that it is
   broken applies to 2.39.6).

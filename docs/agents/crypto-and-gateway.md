@@ -121,8 +121,10 @@ People rarely update n8n nodes, so plan for installed versions that never update
 
 ## The gateway contract
 
-Every request uses `{ disableFollowRedirect: true, ignoreHttpStatusErrors: true,
-returnFullResponse: true, encoding: 'arraybuffer', json: false, timeout }` (60 s for analyze, the CDN's own cut-off, since a part of the published size may take up to ~50 s with queueing; 15 s for
+Every request uses `{ disableFollowRedirect: true, ignoreHttpStatusErrors: { ignore: true,
+except: [401] }, returnFullResponse: true, encoding: 'arraybuffer', json: false, timeout }` (a 401
+throws so n8n's OAuth2 path fetches a new token and resends once; `send()` turns a 401 that survives
+that back into a status) (60 s for analyze, the CDN's own cut-off, since a part of the published size may take up to ~50 s with queueing; 15 s for
 keyconfig and capabilities) and branches on `statusCode` and the content type. The response body is
 always a Buffer, JSON error bodies included. GETs send `Accept: application/json`; the analyze POST
 sends `Content-Type: application/octet-stream` and `Accept: application/octet-stream,
@@ -137,8 +139,9 @@ with **HTTP 200**.
 
 | Response | Code | Node behaviour |
 | --- | --- | --- |
-| 302 (or any 3xx), 401 | `auth_required` | "The Anonymizator API key was rejected" (NodeApiError). |
-| 403 `{"error":"missing_role"}` | `no_access` | "This API key has no access to Anonymizator". |
+| 302 (or any 3xx), 401 (after n8n's one token renewal and resend) | `auth_required` | "The Anonymizator gateway did not accept the access token" (NodeApiError). |
+| token request refused (thrown: EAUTH, or "Failed to acquire OAuth2 access token" on the first one) | `credentials_rejected` | "The Client ID or Client Secret was rejected" (NodeOperationError); nothing reached the gateway. Not decided by the provider's code or text. |
+| 403 `{"error":"missing_role"}` | `no_access` | "This Client ID has no access to Anonymizator". |
 | other 403 | allowlisted code, else `http_403` | |
 | 429 | `rate_limited` | `Retry-After` (integer 1-300 s) adds "Try again in N s.". A one-part text: no automatic retry. A part of a multi-part text waits `Retry-After` (else 5 s) and is sent again, at most 3 times; a wait over 60 s fails at once (`RATE_LIMIT_*` in `gateway.ts`, as the extension's `analyzePart`). |
 | other 4xx / 5xx plain JSON | `{error}` through `KNOWN_ERROR_CODES` (the extension's allowlist), else `http_<status>` / `server_error` | The JSON is unauthenticated: `detail` / `error_description` are never kept or shown. |
@@ -174,12 +177,14 @@ numbers. Every message ends with `(code: ...)` in the description.
 
 The BFF in front of the gateway decides by the `Accept` header (probed 2026-10-05):
 
-- No `Accept`, or `*/*`, with a missing or rejected key: **302** to `/auth/login?return_to=...`
-  (`text/html`). With redirects followed this ends on a **200** HTML login page, so a bad key looks
-  like success. That is why `disableFollowRedirect: true` is on every request and in the credential
+- No `Accept`, or `*/*`, with a missing or rejected token: **302** to `/auth/login?return_to=...`
+  (`text/html`). With redirects followed this ends on a **200** HTML login page, so a bad token
+  looks like success. That is why `disableFollowRedirect: true` is on every request and in the credential
   test, and why every 3xx is treated as a rejected key.
 - `Accept` containing `application/json` (the node sends it on both endpoints): **401**
-  `{"error":"unauthenticated","error_description":"no valid session; ...","login_url":"..."}`.
+  `{"error":"unauthenticated","error_description":"no valid session; ...","login_url":"..."}`. A
+  token without the project audience gets this too (checked against Zitadel 2026-12-11). Only a
+  401 makes n8n fetch a new token; a 302 does not.
 
 Both are mapped the same way, in the code and in the credential test's rules (302, 401, 403). Do not
 drop either. The capabilities fetch is passive: there a 3xx, 401 or 403 gives the cached document or `null`
@@ -253,7 +258,8 @@ production), with `Date.now()` (timers are banned); they live for the n8n proces
 - **Capabilities:** a verified document is reused for 5 minutes (re-checked against its time window
   and the floor on every use); after a failed attempt the next one waits 5 minutes, and a cached
   document that still verifies is kept meanwhile. A missing credential (n8n's own error, nothing
-  sent) or a 3xx, 401 or 403 is **not an attempt**: it returns the cached document (or `null`) and
+  sent), a refused Client ID or Client Secret (`credentials_rejected`, nothing sent) or a 3xx, 401
+  or 403 is **not an attempt**: it returns the cached document (or `null`) and
   starts no backoff, because the cache is per process and shared by every credential. This goes
   further than the extension, which skips the backoff only for `auth_required` (not signed in). The
   cost: a deployment whose `/v1/capabilities` keeps answering 3xx/401/403 gets one capabilities GET

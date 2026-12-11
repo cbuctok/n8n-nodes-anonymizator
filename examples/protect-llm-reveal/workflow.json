@@ -3,7 +3,7 @@
 	"nodes": [
 		{
 			"parameters": {
-				"content": "## Protect personal data before an LLM drafts a reply with Anonymizator\n\n### How it works\n\n1. Starts from a sample support ticket that contains a name, an email address and an IBAN (all synthetic).\n2. Protect sends the encrypted ticket to the Anonymizator gateway, which returns only where the personal data is; the placeholders and the placeholder map are made here in n8n.\n3. The Basic LLM Chain drafts a reply from the protected ticket, so the model only ever sees placeholders such as [PERSON_a7k2q].\n4. Reveal puts the real values back into the draft, locally and without a credential.\n\n### Setup steps\n\n- [ ] Install `n8n-nodes-anonymizator` from **Settings → Community Nodes**.\n- [ ] Add your **Anonymizator API** credential to the *Protect* node.\n- [ ] Add an **OpenAI** credential to the *OpenAI Chat Model* node, or swap in any other chat model.\n- [ ] Replace *Sample Support Ticket* with your trigger and the field that holds the text.\n\n### Customization\n\nChange the instructions in *Draft Reply*, but keep the sentence about placeholders. If you rename *Protect*, update the Placeholder Map expression in *Reveal*. Check `unresolvedPlaceholders` after *Reveal* before sending the reply to a person.",
+				"content": "## Protect personal data before an LLM drafts a reply with Anonymizator\n\n### How it works\n\n1. Starts from a sample support ticket that contains a name, an email address and an IBAN (all synthetic).\n2. Protect sends the encrypted ticket to the Anonymizator gateway, which returns only where the personal data is; the placeholders and the placeholder map are made here in n8n.\n3. The Basic LLM Chain drafts a reply from the protected ticket, so the model only ever sees placeholders such as [PERSON_a7k2q].\n4. Reveal puts the real values back into the draft, locally and without a credential.\n\n### Setup steps\n\n- [ ] Install `n8n-nodes-anonymizator` from **Settings → Community Nodes**.\n- [ ] Add your **Anonymizator OAuth2 API** credential (Client ID and Client Secret) to the *Protect* node.\n- [ ] Add an **OpenAI** credential to the *OpenAI Chat Model* node, or swap in any other chat model.\n- [ ] Replace *Sample Support Ticket* with your trigger and the field that holds the text.\n\n### Customization\n\nChange the instructions in *Draft Reply*, but keep the sentence about placeholders. If you rename *Protect*, update the Placeholder Map expression in *Reveal*. Check `unresolvedPlaceholders` after *Reveal* before sending the reply to a person.",
 				"height": 720,
 				"width": 480
 			},
@@ -93,9 +93,9 @@
 				64
 			],
 			"credentials": {
-				"anonymizatorApi": {
+				"anonymizatorOAuth2Api": {
 					"id": "",
-					"name": "Anonymizator API"
+					"name": "Anonymizator OAuth2 API"
 				}
 			},
 			"notes": "Reveal reads this node's placeholderMap by name."

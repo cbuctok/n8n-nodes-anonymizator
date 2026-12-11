@@ -15,7 +15,10 @@ import {
 	sign,
 } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import vm from 'node:vm';
+
+const { NodeApiError } = createRequire(import.meta.url)('n8n-workflow');
 
 // ---------------------------------------------------------------------------------------------
 // Fixtures (copied byte-for-byte from the gateway repository's tests/vectors/)
@@ -341,11 +344,36 @@ export const octet = (statusCode, body) => ({
 });
 
 /**
+ * What n8n throws when the identity provider refuses the Client ID or Client Secret: client-oauth2's
+ * EAUTH error (the provider's own code in its body: `invalid_request` for a wrong secret,
+ * `invalid_client` for an unknown client), wrapped in a NodeApiError whose httpCode is 'EAUTH' when
+ * a token is renewed after a 401 (`renewal`), or under "Failed to acquire OAuth2 access token" on
+ * the first token request (`first`).
+ */
+export function tokenRefused(node, oauthCode = 'invalid_client', when = 'renewal') {
+	const auth = Object.assign(new Error('Client authentication failed'), {
+		code: 'EAUTH',
+		body: { error: oauthCode },
+	});
+	if (when === 'renewal') return new NodeApiError(node, auth);
+	return new NodeApiError(
+		node,
+		new Error('Failed to acquire OAuth2 access token', { cause: auth }),
+	);
+}
+
+/**
  * A fake v2 gateway behind httpRequestWithAuthentication. Handlers return full responses:
  *   keyconfig(request) default: the current signed keyconfig;
  *   analyze(opened, request, attempt) default: a sealed {entities: []};
  *   capabilities(request) default: 404.
  * `opened` is the independent recipient's view of the frame (payload, keyId, seal...).
+ *
+ * The helper behaves like n8n's OAuth2 (client credentials) path: a 401 throws inside n8n when the
+ * options say `except: [401]`, so it fetches a new token (`renewToken(state)`, which may throw as
+ * n8n does when the Client ID or Client Secret is refused; counted in `state.renewals`) and sends
+ * the same request once more; a 401 on that resend is thrown as n8n-core wraps it, a NodeApiError
+ * with httpCode '401'.
  */
 export function makeFakeGateway({
 	now,
@@ -355,6 +383,7 @@ export function makeFakeGateway({
 	keyconfig,
 	analyze,
 	capabilities,
+	renewToken,
 } = {}) {
 	const recipients = new Map();
 	const recipient = makeRecipient();
@@ -366,6 +395,7 @@ export function makeFakeGateway({
 		keyId,
 		requests: [],
 		opened: [],
+		renewals: 0,
 		config: chain.keyconfig({
 			now,
 			keys: [{ keyId, pkR: recipient.pkR, notAfter: keyNotAfter ?? now + 72 * 3600 }],
@@ -382,34 +412,47 @@ export function makeFakeGateway({
 		helpers: {
 			async httpRequestWithAuthentication(credentialName, options) {
 				assert.equal(this, ctx, 'helper must be called with the context as this');
-				assert.equal(credentialName, 'anonymizatorApi');
+				assert.equal(credentialName, 'anonymizatorOAuth2Api');
 				assert.equal(options.disableFollowRedirect, true);
-				assert.equal(options.ignoreHttpStatusErrors, true);
+				assert.deepEqual(options.ignoreHttpStatusErrors, { ignore: true, except: [401] });
 				assert.equal(options.returnFullResponse, true);
 				assert.equal(options.encoding, 'arraybuffer');
-				state.requests.push(options);
-				const url = options.url;
-				if (options.method === 'GET' && url === 'https://anon.prosecco37.com/v1/keyconfig') {
-					return keyconfig ? keyconfig(options, state) : json(200, state.config);
-				}
-				if (options.method === 'GET' && url === 'https://anon.prosecco37.com/v1/capabilities') {
-					return capabilities ? capabilities(options, state) : json(404, { detail: 'Not Found' });
-				}
-				if (options.method === 'POST' && url === 'https://anon.prosecco37.com/v1/analyze') {
-					assert.ok(Buffer.isBuffer(options.body), 'the body must be a Buffer');
-					assert.equal(options.headers['Content-Type'], 'application/octet-stream');
-					const frameKeyId = options.body.readUInt32BE(1);
-					const r = recipients.get(frameKeyId);
-					const opened = r ? r.open(options.body) : null;
-					state.opened.push(opened);
-					const attempt = state.opened.length;
-					if (analyze) return analyze(opened, options, attempt, state);
-					return octet(200, opened.seal({ entities: [] }));
-				}
-				return json(404, { error: 'not_found' });
+				let response = await dispatch(options);
+				if (response.statusCode !== 401) return response;
+				state.renewals += 1;
+				if (renewToken) renewToken(state);
+				response = await dispatch(options);
+				if (response.statusCode !== 401) return response;
+				throw new NodeApiError(
+					ctx.getNode(),
+					Object.assign(new Error('Request failed with status code 401'), { httpCode: '401' }),
+				);
 			},
 		},
 	};
+	/** One HTTP request to the fake gateway. */
+	async function dispatch(options) {
+		state.requests.push(options);
+		const url = options.url;
+		if (options.method === 'GET' && url === 'https://anon.prosecco37.com/v1/keyconfig') {
+			return keyconfig ? keyconfig(options, state) : json(200, state.config);
+		}
+		if (options.method === 'GET' && url === 'https://anon.prosecco37.com/v1/capabilities') {
+			return capabilities ? capabilities(options, state) : json(404, { detail: 'Not Found' });
+		}
+		if (options.method === 'POST' && url === 'https://anon.prosecco37.com/v1/analyze') {
+			assert.ok(Buffer.isBuffer(options.body), 'the body must be a Buffer');
+			assert.equal(options.headers['Content-Type'], 'application/octet-stream');
+			const frameKeyId = options.body.readUInt32BE(1);
+			const r = recipients.get(frameKeyId);
+			const opened = r ? r.open(options.body) : null;
+			state.opened.push(opened);
+			const attempt = state.opened.length;
+			if (analyze) return analyze(opened, options, attempt, state);
+			return octet(200, opened.seal({ entities: [] }));
+		}
+		return json(404, { error: 'not_found' });
+	}
 	state.ctx = ctx;
 	/** Rotates to a new key id (the old one stays openable unless `drop`). */
 	state.rotate = (newKeyId, { drop = false } = {}) => {

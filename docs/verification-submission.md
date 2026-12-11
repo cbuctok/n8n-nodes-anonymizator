@@ -12,8 +12,8 @@ is not part of the npm package (`files` lists only `dist` and `NOTICE`).
 | Repository | https://github.com/cbuctok/n8n-nodes-anonymizator |
 | Video | `<link>` |
 | Node API version | 1 |
-| Credential type | `anonymizatorApi` |
-| Reviewer API key | TODO(reviewer-key): how the reviewer gets a working key |
+| Credential type | `anonymizatorOAuth2Api` (OAuth2 client credentials: Client ID and Client Secret) |
+| Reviewer service identity | TODO(reviewer-key): how the reviewer gets a working Client ID and Client Secret |
 
 **Do not submit `0.1.0` or `0.1.1`.** `0.1.0` was published by hand (npm only lets a trusted publisher
 be added to a package that already exists), so it has no provenance attestation. Both speak only
@@ -25,9 +25,9 @@ Before sending, check:
 
 - `npm view n8n-nodes-anonymizator@0.3.0 dist.attestations` is not empty;
 - `npm run smoke` and `npm run n8n:reset && npm run e2e` passed on the tagged commit (they need the
-  API key and Docker, so CI cannot run them);
-- the README's Credentials section names where to get a key (TODO(api-key-portal));
-- the reviewer has a key (TODO(reviewer-key)).
+  service identity and Docker, so CI cannot run them);
+- the README's Credentials section names where to get a Client ID and Client Secret;
+- the reviewer has a Client ID and Client Secret (TODO(reviewer-key)).
 
 ## Cover note
 
@@ -123,10 +123,12 @@ Each sentence is from reading the latest published package (checked 2026-10-22);
   with entity types, positions and scores. It never sees placeholders or the map. A signed
   capabilities document from the gateway can add entity types to the node's list but never remove
   any. The README's "What leaves n8n" section lists every request and field sent.
-- **Credential test**: `GET /v1/keyconfig` with redirects disabled. The gateway's front end answers
-  a bad key with a 302 to its login page (or 401 when JSON is asked for), so the test maps 302 and
-  401 to "API key rejected" and 403 to "no access to Anonymizator"; following the redirect would
-  make a bad key look valid.
+- **Credential**: OAuth2 client credentials (it extends `oAuth2Api`); only Client ID and Client
+  Secret are shown, the token URL and scope are fixed. n8n fetches and renews the tokens.
+- **Credential test**: n8n fetches a token, then `GET /v1/keyconfig` with redirects disabled. The
+  gateway's front end answers a refused token with a 302 to its login page (or 401 when JSON is
+  asked for), so the test maps 302 and 401 to "The gateway refused the access token" and 403 to "no
+  access to Anonymizator"; following the redirect would make a refused token look valid.
 - **Reveal needs no credential**: the credential is declared only for Protect and Detect
   (`displayOptions`, as n8n's own Crypto node does), and Reveal makes no request.
 - **Tool use**: `usableAsTool: true`. Everything a tool returns goes back to the model, so Protect
@@ -164,8 +166,8 @@ Run on the commit to be tagged:
 
 1. **Install**: Settings → Community Nodes → Install → `n8n-nodes-anonymizator` (version 0.3.0).
    Show the node in the nodes panel (search "PII" or "anonymize").
-2. **Credential**: create an **Anonymizator API** credential, paste the key, save, and show the
-   successful test. Optionally show a wrong key giving "API key rejected".
+2. **Credential**: create an **Anonymizator OAuth2 API** credential, enter the Client ID and
+   Client Secret, save, and show the successful test.
 3. **Example workflow**: import `examples/protect-llm-reveal/workflow.json`, select the credential
    on *Protect* and an OpenAI credential on the chat model.
 4. **Run**: open *Protect* and show `protectedText` with placeholders and the `placeholderMap`; open
@@ -183,7 +185,8 @@ Run on the commit to be tagged:
 ## Placeholders to replace before sending
 
 - `<link>`: the video URL.
-- TODO(api-key-portal): where users and reviewers get an API key (also in the README and the
-  credential).
-- TODO(reviewer-key): a working key for the reviewer, and how it is delivered.
+- Where users and reviewers get a Client ID and Client Secret: their organisation's administrator
+  creates the pair at <https://billing.prosecco37.com>, under **Service identities**.
+- TODO(reviewer-key): a working Client ID and Client Secret for the reviewer, and how they are
+  delivered.
 - If the video was recorded against a version other than 0.3.0, correct the version row.

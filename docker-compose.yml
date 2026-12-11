@@ -70,7 +70,7 @@ services:
       # n8n's own data: database, encryption key, config.
       - n8n_data:/home/node/.n8n
       # The package itself, as it would be published: only dist/ and package.json. Mounting the whole
-      # repo would also expose .env.dev (the real API key) inside the container. n8n reads the package
+      # repo would also expose .env.dev (the real Client Secret) inside the container. n8n reads the package
       # through a symlink created by the setup service above, which is how `npm link`-style local
       # development is normally done.
       - ./dist:/package/dist:ro

@@ -31,9 +31,12 @@ export function errorNode(context: { getNode?: () => unknown }): INode {
  */
 export type GatewayErrorCode =
 	// --- Credential (plain HTTP status) ---
-	/** 302 (any 3xx) or 401: the API key was rejected (production answers a bad key with a 302). */
+	/**
+	 * 302 (any 3xx) or 401: the gateway refused the access token (a 401 only after n8n fetched a new
+	 * token and sent the request once more; a request without a JSON Accept gets a 302).
+	 */
 	| 'auth_required'
-	/** 403 `{"error":"missing_role"}`: valid key without access to Anonymizator. */
+	/** 403 `{"error":"missing_role"}`: a valid token whose Client ID has no access to Anonymizator. */
 	| 'no_access'
 	/** Allowlisted BFF code seen with a status other than 401. */
 	| 'unauthenticated'
@@ -109,6 +112,11 @@ export type GatewayErrorCode =
 	| 'timeout'
 	/** The request never reached the gateway (DNS, connection refused, TLS...). */
 	| 'offline'
+	/**
+	 * n8n's token request was refused: the identity provider rejected the credential's Client ID or
+	 * Client Secret, so nothing was sent to the gateway.
+	 */
+	| 'credentials_rejected'
 	/** Any other status, e.g. `http_404`. */
 	| `http_${number}`;
 

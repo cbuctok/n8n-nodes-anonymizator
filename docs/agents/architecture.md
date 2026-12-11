@@ -49,7 +49,8 @@ nodes/Anonymizator/
     placeholderMap.ts       one map normaliser for every input format incl. ID file v1/v2; v2 writer
     types.ts                shared types, GATEWAY_BASE_URL, CREDENTIAL_NAME, GATEWAY_TIMEOUT_MS
     errors.ts               errorNode() guard, GatewayError (GatewayErrorCode), PlaceholderMapError
-credentials/AnonymizatorApi.credentials.ts   apiKey, generic Bearer, test on GET /v1/keyconfig
+credentials/AnonymizatorOAuth2Api.credentials.ts   oAuth2Api, client credentials (Client ID and
+                                             Secret), test on GET /v1/keyconfig
 icons/anonymizator{,.dark}.svg               from the extension's aperture symbol; light != dark
 test/*.test.mjs                              node --test against dist/ (see "Test layers")
 test/helpers/pgw.mjs, test/engine-ext.mjs    fake v2 gateway, extension loaders (node:vm)
@@ -92,9 +93,10 @@ compiled with the rest and scanned like our own code. `files` is `["dist", "NOTI
 with the vendored code). `npm run scan` fails on anything else in the tarball.
 
 **Requests go through n8n's helper.** `gateway.ts` calls
-`ctx.helpers.httpRequestWithAuthentication.call(ctx, 'anonymizatorApi', options)` with the context
-as `this` (using `helpers` as `this` gives "this.getNode is not a function"). That brings n8n's
-proxy support and the credential's `authenticate` block along. `GatewayContext` is the minimal
+`ctx.helpers.httpRequestWithAuthentication.call(ctx, 'anonymizatorOAuth2Api', options)` with the
+context as `this` (using `helpers` as `this` gives "this.getNode is not a function"). That brings
+n8n's proxy support and its OAuth2 path along: the token fetch, the Bearer header, and one new token
+and resend after a thrown 401 (AGENTS.md, "The service identity"). `GatewayContext` is the minimal
 interface both `IExecuteFunctions` and `ILoadOptionsFunctions` satisfy, so `getEntityTypes` fetches
 capabilities through the same path.
 
