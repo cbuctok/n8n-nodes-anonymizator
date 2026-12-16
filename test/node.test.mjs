@@ -329,8 +329,12 @@ describe('node description', () => {
 		assert.match(reveal('text').hint, /\{\{ \$json\.text \}\}/);
 		assert.match(reveal('text').hint, /\{\{ \$json\.output \}\}/);
 		assert.equal(reveal('placeholderMap').default, '{}');
-		assert.match(reveal('placeholderMap').hint, /\$\('Protect'\)\.item\.json\.placeholderMap/);
-		assert.match(reveal('placeholderMap').hint, /your Protect node's name/);
+		assert.match(
+			reveal('placeholderMap').placeholder,
+			/\$\('Protect'\)\.item\.json\.placeholderMap/,
+		);
+		assert.match(reveal('placeholderMap').description, /your Protect node's name/);
+		assert.ok(reveal('placeholderMap').hint.length <= 120);
 	});
 });
 

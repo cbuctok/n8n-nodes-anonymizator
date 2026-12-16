@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 - 2026-12-16
+
+### Fixed
+
+- **Reveal**: shortened the hint under **Placeholder Map** to pass the n8n community-node lint; the advice about the Protect node's name moved into the field's tooltip.
+
 ## 0.6.0 - 2026-12-11
 
 ### Removed
