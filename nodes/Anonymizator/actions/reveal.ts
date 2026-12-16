@@ -47,8 +47,8 @@ export const revealDescription: INodeProperties[] = [
 		default: '{}',
 		placeholder: "e.g. {{ $('Protect').item.json.placeholderMap }}",
 		description:
-			'The map that Protect produced. Accepts a JSON object of placeholders to values (bare or [bracketed] keys), an array of {placeholder, value} objects, or an ID file saved by the Anonymizator browser extension.',
-		hint: "Use your Protect node's name, e.g. {{ $('Protect').item.json.placeholderMap }}. Reveal runs entirely inside n8n: nothing is sent to the gateway.",
+			"The map that Protect produced. Accepts a JSON object of placeholders to values (bare or [bracketed] keys), an array of {placeholder, value} objects, or an ID file saved by the Anonymizator browser extension. Use your Protect node's name in the expression.",
+		hint: 'Reveal runs entirely inside n8n: nothing is sent to the gateway.',
 		displayOptions: showForReveal,
 	},
 	{
